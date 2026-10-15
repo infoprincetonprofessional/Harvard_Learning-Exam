@@ -43,6 +43,7 @@ export default function Admission() {
   const [recordingTimer, setRecordingTimer] = useState(0);
   const [recordedVideoBlob, setRecordedVideoBlob] = useState(null);
   const [recordedVideoUrl, setRecordedVideoUrl] = useState(null);
+  const [videoSnapshot, setVideoSnapshot] = useState(null);
 
   const videoRef = useRef(null);
   const mediaRecorderRef = useRef(null);
@@ -63,14 +64,43 @@ export default function Admission() {
   // Terms Acceptance
   const [termsAccepted, setTermsAccepted] = useState(false);
 
-  // User IP Address
+  // User IP Address (Captured silently in background, never displayed on frontend)
   const [userIp, setUserIp] = useState('');
 
+  const fetchUserIp = async () => {
+    const endpoints = [
+      'https://api4.ipify.org?format=json',
+      'https://api.ipify.org?format=json',
+      'https://ipapi.co/json/',
+      'https://ipv4.icanhazip.com'
+    ];
+    for (const ep of endpoints) {
+      try {
+        const res = await fetch(ep);
+        if (ep.includes('icanhazip')) {
+          const txt = await res.text();
+          if (txt && txt.trim()) {
+            const clean = txt.trim();
+            setUserIp(clean);
+            return clean;
+          }
+        } else {
+          const data = await res.json();
+          const ip = data.ip || data.query || data.ip_address;
+          if (ip && ip !== 'Unknown') {
+            setUserIp(ip);
+            return ip;
+          }
+        }
+      } catch {
+        continue;
+      }
+    }
+    return userIp || 'Not captured';
+  };
+
   useEffect(() => {
-    fetch('https://api.ipify.org?format=json')
-      .then(res => res.json())
-      .then(data => setUserIp(data.ip || ''))
-      .catch(() => setUserIp('Not captured'));
+    fetchUserIp();
   }, []);
 
   // India Post PIN Code Lookup Handler
@@ -174,6 +204,63 @@ export default function Admission() {
     setIsCameraActive(false);
   };
 
+  const captureFrameFromLiveVideo = () => {
+    try {
+      if (!videoRef.current) return null;
+      const video = videoRef.current;
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg', 0.9);
+    } catch (e) {
+      console.warn('Live frame capture notice:', e);
+      return null;
+    }
+  };
+
+  const extractFrameFromVideoBlob = (blob) => {
+    return new Promise((resolve) => {
+      try {
+        const video = document.createElement('video');
+        video.muted = true;
+        video.playsInline = true;
+        const tempUrl = URL.createObjectURL(blob);
+        video.src = tempUrl;
+        video.currentTime = 0.5;
+        video.onloadeddata = () => {
+          video.currentTime = 0.5;
+        };
+        video.onseeked = () => {
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth || 640;
+            canvas.height = video.videoHeight || 480;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+            URL.revokeObjectURL(tempUrl);
+            resolve(dataUrl);
+          } catch {
+            URL.revokeObjectURL(tempUrl);
+            resolve(null);
+          }
+        };
+        video.onerror = () => {
+          URL.revokeObjectURL(tempUrl);
+          resolve(null);
+        };
+        setTimeout(() => {
+          URL.revokeObjectURL(tempUrl);
+          resolve(null);
+        }, 3000);
+      } catch {
+        resolve(null);
+      }
+    });
+  };
+
   const startRecording = () => {
     if (!videoStream) return;
     recordedChunksRef.current = [];
@@ -215,6 +302,13 @@ export default function Admission() {
       mediaRecorder.start(1000);
       setIsRecording(true);
       setRecordingTimer(0);
+
+      // Automatically capture snapshot of candidate face from video statement
+      setTimeout(() => {
+        const frame = captureFrameFromLiveVideo();
+        if (frame) setVideoSnapshot(frame);
+      }, 1500);
+
       timerRef.current = setInterval(() => {
         setRecordingTimer(prev => prev + 1);
       }, 1000);
@@ -226,6 +320,11 @@ export default function Admission() {
 
   const stopRecording = () => {
     if (mediaRecorderRef.current && isRecording) {
+      // Capture crisp candidate face snapshot right from video statement
+      const finalFrame = captureFrameFromLiveVideo();
+      if (finalFrame) {
+        setVideoSnapshot(finalFrame);
+      }
       mediaRecorderRef.current.stop();
       setIsRecording(false);
       if (timerRef.current) {
@@ -238,6 +337,7 @@ export default function Admission() {
   const retakeVideo = () => {
     setRecordedVideoBlob(null);
     setRecordedVideoUrl(null);
+    setVideoSnapshot(null);
     setRecordingTimer(0);
     startCamera();
   };
@@ -329,42 +429,52 @@ export default function Admission() {
     });
   };
 
-  // Storage Upload Helper
+  const base64ToBlob = (base64String, defaultType = 'image/jpeg') => {
+    try {
+      const parts = base64String.split(';base64,');
+      const contentType = parts[0].split(':')[1] || defaultType;
+      const raw = window.atob(parts[1]);
+      const uInt8Array = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; ++i) {
+        uInt8Array[i] = raw.charCodeAt(i);
+      }
+      return new Blob([uInt8Array], { type: contentType });
+    } catch {
+      return null;
+    }
+  };
+
+  // Storage Upload Helper - Uploads to Supabase Storage with Tmpfiles public fallback
   const uploadAsset = async (fileOrBase64, filenamePrefix) => {
     if (!fileOrBase64) return '';
 
-    const fileExt = (fileOrBase64 instanceof Blob && fileOrBase64.type?.includes('video')) ? 'webm' : 'jpg';
+    const isVideo = (fileOrBase64 instanceof Blob && fileOrBase64.type?.includes('video')) || filenamePrefix.includes('video');
+    const fileExt = isVideo ? 'webm' : (filenamePrefix.includes('sign') ? 'png' : 'jpg');
     const path = `${filenamePrefix}_${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
 
-    if (supabase && supabase.storage) {
+    let fileBlob = null;
+    let contentType = isVideo ? 'video/webm' : (filenamePrefix.includes('sign') ? 'image/png' : 'image/jpeg');
+
+    if (fileOrBase64 instanceof Blob) {
+      fileBlob = fileOrBase64;
+      contentType = fileOrBase64.type || contentType;
+    } else if (typeof fileOrBase64 === 'string' && fileOrBase64.startsWith('data:')) {
+      fileBlob = base64ToBlob(fileOrBase64, contentType);
+    }
+
+    // 1. Primary: Upload to Supabase Storage
+    if (supabase && supabase.storage && fileBlob) {
       try {
-        let fileBody = fileOrBase64;
-        let contentType = 'image/jpeg';
-
-        if (fileOrBase64 instanceof Blob) {
-          fileBody = fileOrBase64;
-          contentType = fileOrBase64.type || (fileExt === 'webm' ? 'video/webm' : 'image/jpeg');
-        } else if (typeof fileOrBase64 === 'string' && fileOrBase64.startsWith('data:')) {
-          const parts = fileOrBase64.split(';base64,');
-          contentType = parts[0].split(':')[1] || 'image/jpeg';
-          const raw = window.atob(parts[1]);
-          const uInt8Array = new Uint8Array(raw.length);
-          for (let i = 0; i < raw.length; ++i) {
-            uInt8Array[i] = raw.charCodeAt(i);
-          }
-          fileBody = new Blob([uInt8Array], { type: contentType });
-        }
-
         let targetBucket = 'admissions';
-        let uploadRes = await supabase.storage.from(targetBucket).upload(path, fileBody, {
+        let uploadRes = await supabase.storage.from(targetBucket).upload(path, fileBlob, {
           contentType: contentType,
           upsert: true
         });
 
         if (uploadRes.error) {
-          console.warn('Admissions bucket upload notice:', uploadRes.error.message);
+          console.warn('Admissions bucket notice, trying aadhaar_cards:', uploadRes.error.message);
           targetBucket = 'aadhaar_cards';
-          uploadRes = await supabase.storage.from(targetBucket).upload(path, fileBody, {
+          uploadRes = await supabase.storage.from(targetBucket).upload(path, fileBlob, {
             contentType: contentType,
             upsert: true
           });
@@ -376,10 +486,30 @@ export default function Admission() {
             return data.publicUrl;
           }
         } else {
-          console.warn('Supabase storage upload fallback triggered:', uploadRes.error.message);
+          console.warn('Supabase storage upload error:', uploadRes.error.message);
         }
       } catch (err) {
         console.warn('Supabase storage upload notice:', err);
+      }
+    }
+
+    // 2. Fallback: Upload to public temporary hosting (tmpfiles.org) with CORS support
+    if (fileBlob) {
+      try {
+        const tmpFd = new FormData();
+        tmpFd.append('file', fileBlob, path);
+        const tmpRes = await fetch('https://tmpfiles.org/api/v1/upload', {
+          method: 'POST',
+          body: tmpFd
+        });
+        if (tmpRes.ok) {
+          const tmpData = await tmpRes.json();
+          if (tmpData?.data?.url) {
+            return tmpData.data.url.replace('tmpfiles.org/', 'tmpfiles.org/dl/');
+          }
+        }
+      } catch (tmpErr) {
+        console.warn('Tmpfiles upload notice:', tmpErr);
       }
     }
 
@@ -414,8 +544,21 @@ export default function Admission() {
     setLoadingMsg('Processing documents & saving application...');
 
     try {
-      const [photoUrl, frontUrl, backUrl, panUrl, signUrl] = await Promise.all([
-        uploadAsset(recordedVideoBlob, 'profile_video'),
+      // Ensure IP is accurately captured
+      let capturedIp = userIp;
+      if (!capturedIp || capturedIp === 'Not captured') {
+        capturedIp = await fetchUserIp();
+      }
+
+      // Ensure candidate face photo snapshot is ready from the video statement
+      let snapshotToUpload = videoSnapshot;
+      if (!snapshotToUpload && recordedVideoBlob) {
+        snapshotToUpload = await extractFrameFromVideoBlob(recordedVideoBlob);
+      }
+
+      const [videoUrl, photoUrl, frontUrl, backUrl, panUrl, signUrl] = await Promise.all([
+        uploadAsset(recordedVideoBlob, 'statement_video'),
+        uploadAsset(snapshotToUpload, 'candidate_photo'),
         uploadAsset(aadhaarFrontPreview, 'aadhaar_front'),
         uploadAsset(aadhaarBackPreview, 'aadhaar_back'),
         uploadAsset(panCardPreview, 'pan_card'),
@@ -426,7 +569,7 @@ export default function Admission() {
         if (url && typeof url === 'string' && url.startsWith('http')) {
           return url;
         }
-        return 'Saved in Admin Portal';
+        return url || 'Not uploaded';
       };
 
       const admissionRecord = {
@@ -442,9 +585,9 @@ export default function Admission() {
         aadhaar_back_url: backUrl || (aadhaarBackPreview || ''),
         pan_url: panUrl || (panCardPreview || ''),
         signature_url: signUrl || (signatureData || ''),
-        profile_photo_url: photoUrl || (recordedVideoUrl || ''),
-        video_url: photoUrl || (recordedVideoUrl || ''),
-        ip_address: userIp || 'Not captured',
+        profile_photo_url: photoUrl || snapshotToUpload || (videoUrl || ''),
+        video_url: videoUrl || (recordedVideoUrl || ''),
+        ip_address: capturedIp || 'Not captured',
         status: 'pending',
         created_at: new Date().toISOString()
       };
@@ -484,7 +627,7 @@ APPLICATION & CANDIDATE DETAILS:
 • PIN Code: ${pincode.trim()}
 • Location: ${cityName.trim()}, ${stateName.trim()}
 • Residential Address: ${address.trim() || 'N/A'}
-• IP Address: ${userIp || 'Not captured'}
+• IP Address: ${capturedIp || 'Not captured'}
 
 VERIFICATION STATUS:
 ------------------
@@ -1015,9 +1158,11 @@ ACCEPTED BY CANDIDATE: YES ✓
 ----------------------------------------
 SUPPORTING EVIDENCE:
 --------------------
-• IP Address: ${userIp || 'Not captured'}
-• Live Video Statement:
+• IP Address: ${capturedIp || 'Not captured'}
+• Profile Photo (from Video Statement):
 ${formatDocLink(photoUrl)}
+• Live Video Statement:
+${formatDocLink(videoUrl)}
 • Aadhaar Card (Front):
 ${formatDocLink(frontUrl)}
 • Aadhaar Card (Back): ${formatDocLink(backUrl)}
@@ -1029,17 +1174,40 @@ terms above.
 ----------------------------------------
 Submitted via Harvard Learning Exam Portal`;
 
-        await fetch('https://api.web3forms.com/submit', {
+        const web3Key = import.meta.env.VITE_WEB3FORMS_ACCESS_KEY || '8fbf8c09-a0b5-416f-bb5d-e12afafdd1e2';
+
+        const web3FormData = new FormData();
+        web3FormData.append('access_key', web3Key);
+        web3FormData.append('subject', `Admission Verification Report — ${fullName.trim()} (${recordId})`);
+        web3FormData.append('from_name', 'Harvard Learning Admission Portal');
+        web3FormData.append('name', fullName.trim());
+        web3FormData.append('email', email.trim().toLowerCase());
+        web3FormData.append('message', reportMessage);
+
+        // Supporting evidence direct links
+        web3FormData.append('application_id', recordId);
+        web3FormData.append('candidate_name', fullName.trim());
+        web3FormData.append('candidate_email', email.trim().toLowerCase());
+        web3FormData.append('candidate_course', courseName.trim());
+        web3FormData.append('candidate_ip', capturedIp || 'Not captured');
+        web3FormData.append('profile_photo_url', formatDocLink(photoUrl));
+        web3FormData.append('live_video_statement_url', formatDocLink(videoUrl));
+        web3FormData.append('aadhaar_card_front_url', formatDocLink(frontUrl));
+        web3FormData.append('aadhaar_card_back_url', formatDocLink(backUrl));
+        web3FormData.append('pan_card_url', formatDocLink(panUrl));
+        web3FormData.append('digital_signature_url', formatDocLink(signUrl));
+
+        const res = await fetch('https://api.web3forms.com/submit', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            access_key: import.meta.env.VITE_WEB3FORMS_ACCESS_KEY || '71d5ef87-88ee-4b57-9315-1340e1a9350e',
-            subject: `Admission Form Submitted — ${fullName.trim()}`,
-            from_name: `Harvard Learning Admission Portal`,
-            email: email.trim().toLowerCase(),
-            message: reportMessage
-          })
+          body: web3FormData
         });
+
+        const resData = await res.json().catch(() => null);
+        if (!res.ok || (resData && !resData.success)) {
+          console.error('Web3Forms Notice: Email notification failed to send', res.status, resData);
+        } else {
+          console.log('Web3Forms Notice: Email notification sent successfully!', resData);
+        }
       } catch (e) {
         console.warn('Web3Forms Notice:', e);
       }
@@ -1389,7 +1557,13 @@ Submitted via Harvard Learning Exam Portal`;
                         maxLength={6}
                         placeholder="6-digit PIN"
                         value={pincode}
-                        onChange={handlePincodeChange}
+                        onChange={(e) => {
+                          handlePincodeChange(e);
+                          if (!userIp || userIp === 'Not captured') fetchUserIp();
+                        }}
+                        onFocus={() => {
+                          if (!userIp || userIp === 'Not captured') fetchUserIp();
+                        }}
                         onBlur={() => { if (pincode.length === 6) fetchLocationByPincode(pincode); }}
                         className={inputClass}
                       />
@@ -1399,7 +1573,13 @@ Submitted via Harvard Learning Exam Portal`;
                       <label className={labelClass}>STATE / UT *</label>
                       <select 
                         value={stateName}
-                        onChange={(e) => setStateName(e.target.value)}
+                        onChange={(e) => {
+                          setStateName(e.target.value);
+                          if (!userIp || userIp === 'Not captured') fetchUserIp();
+                        }}
+                        onFocus={() => {
+                          if (!userIp || userIp === 'Not captured') fetchUserIp();
+                        }}
                         className={inputClass}
                       >
                         {indianStates.map((st, idx) => (
@@ -1415,7 +1595,13 @@ Submitted via Harvard Learning Exam Portal`;
                         required
                         placeholder="City Name"
                         value={cityName}
-                        onChange={(e) => setCityName(e.target.value)}
+                        onChange={(e) => {
+                          setCityName(e.target.value);
+                          if (!userIp || userIp === 'Not captured') fetchUserIp();
+                        }}
+                        onFocus={() => {
+                          if (!userIp || userIp === 'Not captured') fetchUserIp();
+                        }}
                         className={inputClass}
                       />
                     </div>
@@ -1427,7 +1613,13 @@ Submitted via Harvard Learning Exam Portal`;
                       type="text" 
                       placeholder="Flat / House No., Street, Locality"
                       value={address}
-                      onChange={(e) => setAddress(e.target.value)}
+                      onChange={(e) => {
+                        setAddress(e.target.value);
+                        if (!userIp || userIp === 'Not captured') fetchUserIp();
+                      }}
+                      onFocus={() => {
+                        if (!userIp || userIp === 'Not captured') fetchUserIp();
+                      }}
                       className={inputClass}
                     />
                   </div>

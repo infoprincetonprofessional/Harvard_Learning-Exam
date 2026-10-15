@@ -3,6 +3,75 @@ import supabase from '../../utils/supabase';
 import { useToast, useConfirm } from '../common/AlertProvider';
 import MultiSelectExams from './MultiSelectExams';
 
+function CandidateAvatar({ item }) {
+  const [imgError, setImgError] = useState(false);
+  const photo = item.profile_photo_url;
+  const video = item.video_url;
+
+  const isVideo = (url) => {
+    if (!url || typeof url !== 'string') return false;
+    return url.includes('statement_video') || 
+           url.includes('profile_video') || 
+           url.endsWith('.webm') || 
+           url.endsWith('.mp4') || 
+           url.startsWith('blob:') || 
+           url.startsWith('data:video');
+  };
+
+  const isPhotoAVideo = isVideo(photo);
+  const videoSrc = isPhotoAVideo ? photo : (isVideo(video) ? video : '');
+  const imageSrc = (!isPhotoAVideo && photo) ? photo : '';
+
+  const getInitials = (name) => {
+    if (!name) return 'HL';
+    const parts = name.trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  };
+
+  // Case 1: Direct photo image exists and hasn't errored
+  if (imageSrc && !imgError) {
+    return (
+      <img
+        src={imageSrc}
+        alt={item.full_name}
+        className="w-20 h-20 rounded-full object-cover border-2 border-slate-100 shadow-md transition-all shrink-0"
+        onError={() => setImgError(true)}
+      />
+    );
+  }
+
+  // Case 2: We have a video statement (either as photo or video_url, or fallback from image error)
+  if (videoSrc) {
+    return (
+      <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-slate-100 shadow-md bg-slate-900 shrink-0 relative flex items-center justify-center group-hover:scale-105 transition-transform">
+        <video
+          src={`${videoSrc}#t=0.5`}
+          className="w-full h-full object-cover pointer-events-none"
+          muted
+          playsInline
+          preload="metadata"
+          onError={(e) => {
+            if (e.target.src.includes('#t=')) {
+              e.target.src = videoSrc;
+            }
+          }}
+        />
+        <span className="absolute bottom-1 right-1 w-4 h-4 rounded-full bg-slate-900/90 text-[8px] text-white flex items-center justify-center shadow">
+          🎥
+        </span>
+      </div>
+    );
+  }
+
+  // Case 3: Academic Initial Badge (Never shows unknown Unsplash stranger)
+  return (
+    <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#A51C30] to-[#1e293b] text-white flex items-center justify-center font-serif font-black text-xl border-2 border-white shadow-md shrink-0">
+      {getInitials(item.full_name)}
+    </div>
+  );
+}
+
 export default function AdmissionsManagement({ user, profile }) {
   const toast = useToast();
   const confirm = useConfirm();
@@ -331,14 +400,7 @@ export default function AdmissionsManagement({ user, profile }) {
                 <div className="flex flex-col sm:flex-row items-start gap-6 flex-1 min-w-0">
                   {/* Candidate Avatar */}
                   <div className="relative shrink-0">
-                    <img 
-                      src={item.profile_photo_url || item.video_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80'} 
-                      alt={item.full_name}
-                      className="w-20 h-20 rounded-full object-cover border-2 border-slate-100 shadow-md grayscale-[0.1] group-hover:grayscale-0 transition-all"
-                      onError={(e) => {
-                        e.target.src = 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80';
-                      }}
-                    />
+                    <CandidateAvatar item={item} />
                     {isApproved && (
                       <span className="absolute bottom-0 right-0 w-6 h-6 bg-emerald-500 border-2 border-white rounded-full flex items-center justify-center text-white text-xs font-bold" title="Approved">
                         ✓

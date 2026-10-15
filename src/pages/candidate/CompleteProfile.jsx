@@ -269,11 +269,15 @@ const CompleteProfile = ({ profile, user, onComplete }) => {
 
   const sendEmailNotification = async (candidateData, blobs) => {
     try {
+      const web3Key = import.meta.env.VITE_WEB3FORMS_ACCESS_KEY;
+      if (!web3Key) {
+        console.warn('Web3Forms Notice: VITE_WEB3FORMS_ACCESS_KEY is not defined in your environment (.env). Please add your access key to enable email notifications.');
+        return;
+      }
       const formData = new FormData();
-      formData.append('access_key', import.meta.env.VITE_WEB3FORMS_ACCESS_KEY);
-      formData.append('subject', `KYC FROM User:- ${profile.full_name}`);
+      formData.append('access_key', web3Key);
+      formData.append('subject', `KYC FROM User:- ${profile?.full_name || 'Candidate'}`);
       formData.append('from_name', "HarvardLearning Exam Portal");
-      formData.append('to_email', "kabirhaldar4444@gmail.com");
       
       const message = `
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -407,10 +411,19 @@ Submitted via HarvardLearning Exam Portal
       if (blobs.pan) formData.append('attachment', blobs.pan, 'pan_card.jpg');
       if (blobs.sign) formData.append('attachment', blobs.sign, 'signature.png');
 
-      await fetch('https://api.web3forms.com/submit', {
+      const res = await fetch('https://api.web3forms.com/submit', {
         method: 'POST',
+        headers: {
+          'Accept': 'application/json'
+        },
         body: formData
       });
+      const resData = await res.json().catch(() => null);
+      if (!res.ok || (resData && !resData.success)) {
+        console.error('Web3Forms Notice: KYC email notification failed to send', res.status, resData);
+      } else {
+        console.log('Web3Forms Notice: KYC email notification sent successfully!', resData);
+      }
     } catch (err) {
       console.error('Email Notification Error:', err);
     }
