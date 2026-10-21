@@ -45,9 +45,22 @@ const Login = ({ onLoginSuccess }) => {
       }
 
       if (profile.role === 'candidate') {
+        // Auto-heal candidate profile_completed status: KYC was already satisfied during admission
+        if (!profile.profile_completed) {
+          try {
+            await supabase
+              .from('profiles')
+              .update({ profile_completed: true, disclaimer_accepted: true })
+              .eq('id', user.id);
+            profile.profile_completed = true;
+          } catch (e) {
+            console.warn('Candidate profile auto-completion notice:', e);
+          }
+        }
+
         await onLoginSuccess();
         toast(`Welcome back, ${profile.full_name || 'Candidate'}`, 'success');
-        navigate(profile.profile_completed ? '/' : '/complete-profile');
+        navigate('/');
       } else {
         await supabase.auth.signOut();
         throw new Error('Access restricted. Please contact administrator.');

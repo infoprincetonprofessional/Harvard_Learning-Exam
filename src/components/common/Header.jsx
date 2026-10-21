@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 
-const Header = ({ isAdmin, isCandidate, onLogout, isExamActive, onSubmitExam }) => {
+const Header = ({ isAdmin, isCandidate, onLogout, isExamActive, onSubmitExam, onExitExam }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const isAdminRoute = location.pathname.startsWith('/admin') && location.pathname !== '/admin/login';
@@ -19,7 +19,11 @@ const Header = ({ isAdmin, isCandidate, onLogout, isExamActive, onSubmitExam }) 
         <div className="flex items-center justify-between w-full">
           {/* Left Section: Logo */}
           <div className="flex-1 flex justify-start">
-            <Link to="/" className="flex items-center group">
+            <Link 
+              to="/" 
+              onClick={() => { if (isExamActive && onExitExam) onExitExam(); }}
+              className="flex items-center group"
+            >
               <div className="bg-white p-2 rounded-xl shadow-sm border border-slate-100 group-hover:scale-105 transition-transform duration-500">
                 <img src="/Elitetoolistic.png" alt="Harvard Learning" className="h-9 object-contain" />
               </div>
@@ -58,15 +62,28 @@ const Header = ({ isAdmin, isCandidate, onLogout, isExamActive, onSubmitExam }) 
           </nav>
 
           {/* Right Section: Actions */}
-          <div className="flex-1 flex justify-end gap-4 md:gap-8 items-center">
+          <div className="flex-1 flex justify-end gap-3 md:gap-4 items-center">
             {isExamActive ? (
-              <button 
-                onClick={onSubmitExam} 
-                className="bg-[#22c55e] hover:bg-[#1db954] text-white px-6 py-2.5 rounded-full text-[10px] font-black uppercase tracking-widest flex items-center gap-2 shadow-lg shadow-green-500/20 transition-all active:scale-95"
-              >
-                SUBMIT EXAM
-                <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="4" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
-              </button>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={onExitExam}
+                  className="px-5 py-2.5 rounded-full border border-slate-200 text-slate-600 hover:text-[#A51C30] hover:bg-slate-50 text-[10px] font-black uppercase tracking-widest flex items-center gap-2 transition-all active:scale-95 shadow-sm bg-white cursor-pointer"
+                  title="Exit and return to dashboard"
+                >
+                  <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
+                  </svg>
+                  Go Back
+                </button>
+                <button 
+                  onClick={onSubmitExam} 
+                  className="bg-[#22c55e] hover:bg-[#1db954] text-white px-6 py-2.5 rounded-full text-[10px] font-black uppercase tracking-widest flex items-center gap-2 shadow-lg shadow-green-500/20 transition-all active:scale-95"
+                >
+                  SUBMIT EXAM
+                  <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="4" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+                </button>
+              </div>
             ) : (isAdmin || isCandidate) ? (
               <button 
                 onClick={() => { onLogout(); navigate('/'); }} 

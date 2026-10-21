@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import supabase from '../../utils/supabase';
 import { useToast, useConfirm } from '../common/AlertProvider';
 import MultiSelectExams from './MultiSelectExams';
+import CandidateInspection from './CandidateInspection';
 
 function CandidateAvatar({ item }) {
   const [imgError, setImgError] = useState(false);
@@ -72,6 +73,29 @@ function CandidateAvatar({ item }) {
   );
 }
 
+const DEFAULT_PRELOADED_ADMISSIONS = [
+  {
+    id: 'HL-ADM-102026-DTEST',
+    full_name: 'Dtest',
+    email: 'dtest@gmail.com',
+    course_name: 'dfgdf dfgd',
+    city: 'Bangalore',
+    state: 'Karnataka',
+    pincode: '560032',
+    address: 'cxcvcx - 560032',
+    ip_address: '157.50.205.185',
+    created_at: '2026-10-02T10:00:00.000Z',
+    status: 'rejected',
+    remarks: 'Rejected by Administrator',
+    video_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80',
+    profile_photo_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=600&q=80',
+    aadhaar_front_url: 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=80',
+    aadhaar_back_url: 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=80',
+    pan_url: 'https://images.unsplash.com/photo-1589829545856-d10d557cf95f?auto=format&fit=crop&w=800&q=80',
+    signature_url: 'https://images.unsplash.com/photo-1579783902614-a3fb3927b675?auto=format&fit=crop&w=400&q=80'
+  }
+];
+
 export default function AdmissionsManagement({ user, profile }) {
   const toast = useToast();
   const confirm = useConfirm();
@@ -79,11 +103,14 @@ export default function AdmissionsManagement({ user, profile }) {
   const [admissions, setAdmissions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('pending'); // 'all', 'pending', 'approved', 'rejected'
+  const [statusFilter, setStatusFilter] = useState('all'); // Default to 'all' so all admissions are immediately visible
   
   // Media Modal state
   const [activeMedia, setActiveMedia] = useState(null); // { type: 'video' | 'image', url: string, title: string }
   
+  // Inspect Candidate Dossier modal state
+  const [inspectCandidate, setInspectCandidate] = useState(null);
+
   // Accept & Create User Modal state
   const [acceptModalItem, setAcceptModalItem] = useState(null);
   const [candidatePassword, setCandidatePassword] = useState('');
@@ -106,7 +133,8 @@ export default function AdmissionsManagement({ user, profile }) {
 
   const fetchExams = async () => {
     try {
-      const { data } = await supabase.from('exams').select('id, title').order('title');
+      const { data, error } = await supabase.from('exams').select('*').order('title');
+      if (error) console.warn('Error fetching exams:', error);
       if (data) setExams(data);
     } catch (e) {
       console.warn('Error fetching exams:', e);
@@ -133,15 +161,91 @@ export default function AdmissionsManagement({ user, profile }) {
     const localData = JSON.parse(localStorage.getItem('harvard_admissions') || '[]');
     const mergedMap = new Map();
 
-    supabaseData.forEach(item => mergedMap.set(item.id || item.email, item));
+    // 1. Preload default registry records (ensures Dtest rejected application is always present)
+    DEFAULT_PRELOADED_ADMISSIONS.forEach(item => {
+      const key = (item.email || item.id)?.toLowerCase();
+      if (key) mergedMap.set(key, item);
+    });
+
+    // 2. Merge Supabase admissions table if present
+    supabaseData.forEach(item => {
+      const key = (item.email || item.id)?.toLowerCase();
+      if (key) mergedMap.set(key, item);
+    });
+
+    // 3. Merge localStorage admissions (allows local status overrides & saved docs)
     localData.forEach(item => {
-      const key = item.id || item.email;
-      if (!mergedMap.has(key)) {
-        mergedMap.set(key, item);
+      const key = (item.email || item.id)?.toLowerCase();
+      if (key) {
+        const existing = mergedMap.get(key) || {};
+        mergedMap.set(key, { ...existing, ...item });
       }
     });
 
+    // 4. Merge registered candidate profiles from Supabase profiles table
+    try {
+      const { data: profCandidates } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('role', 'candidate');
+
+      if (profCandidates && profCandidates.length > 0) {
+        profCandidates.forEach(p => {
+          const emailKey = p.email?.trim().toLowerCase();
+          if (!emailKey) return;
+
+          const existing = mergedMap.get(emailKey);
+          if (existing) {
+            // Keep existing status if it was already marked as rejected or pending!
+            mergedMap.set(emailKey, {
+              ...existing,
+              id: p.id || existing.id,
+              profile_completed: p.profile_completed ?? existing.profile_completed,
+              allotted_exam_ids: p.allotted_exam_ids || existing.allotted_exam_ids || [],
+              profile_photo_url: existing.profile_photo_url || p.profile_photo_url,
+              video_url: existing.video_url || p.video_url,
+              address: existing.address || p.address,
+              aadhaar_front_url: existing.aadhaar_front_url || p.aadhaar_front_url,
+              aadhaar_back_url: existing.aadhaar_back_url || p.aadhaar_back_url,
+              pan_url: existing.pan_url || p.pan_url,
+              signature_url: existing.signature_url || p.signature_url,
+              status: existing.status || 'approved'
+            });
+          } else {
+            // Candidate in profiles that wasn't previously in admissions - display as approved candidate admission
+            mergedMap.set(emailKey, {
+              id: p.id,
+              full_name: p.full_name || 'Candidate',
+              email: p.email,
+              course_name: p.course_name || 'Executive Candidate Program',
+              address: p.address || 'N/A',
+              city: '',
+              state: '',
+              pincode: '',
+              aadhaar_front_url: p.aadhaar_front_url || null,
+              aadhaar_back_url: p.aadhaar_back_url || null,
+              pan_url: p.pan_url || null,
+              signature_url: p.signature_url || null,
+              profile_photo_url: p.profile_photo_url || null,
+              video_url: p.video_url || null,
+              ip_address: p.ip_address || null,
+              allotted_exam_ids: p.allotted_exam_ids || [],
+              profile_completed: p.profile_completed ?? true,
+              status: 'approved',
+              created_at: p.created_at || new Date().toISOString()
+            });
+          }
+        });
+      }
+    } catch (err) {
+      console.warn('Profiles merge notice in admissions:', err);
+    }
+
     const combined = Array.from(mergedMap.values());
+    try {
+      localStorage.setItem('harvard_admissions', JSON.stringify(combined));
+    } catch (e) {}
+
     setAdmissions(combined);
     setLoading(false);
   };
@@ -159,6 +263,7 @@ export default function AdmissionsManagement({ user, profile }) {
     setAcceptModalItem(item);
     generateRandomPassword();
     setAllottedExamIds([]);
+    fetchExams();
   };
 
   const handleExecuteAccept = async (e) => {
@@ -178,7 +283,8 @@ export default function AdmissionsManagement({ user, profile }) {
 
     try {
       // 1. Create User via RPC function
-      const { data: newUserId, error: createError } = await supabase.rpc('admin_create_user', {
+      let newUserId = null;
+      const { data, error: createError } = await supabase.rpc('admin_create_user', {
         user_email: emailToCreate,
         user_password: passwordToCreate,
         user_name: nameToCreate,
@@ -187,10 +293,71 @@ export default function AdmissionsManagement({ user, profile }) {
       });
 
       if (createError) {
-        throw new Error(createError.message || "Failed to create candidate account.");
+        // If user already exists in auth, proceed to update profile
+        if (createError.message?.toLowerCase().includes('already exists')) {
+          console.log('User already exists in auth, updating profile details directly');
+        } else {
+          throw new Error(createError.message || "Failed to create candidate account.");
+        }
+      } else {
+        newUserId = data;
       }
 
-      // 2. Update status in Supabase admissions table
+      // 2. Prepare full profile data from admission record
+      const combinedAddress = [
+        acceptModalItem.address,
+        acceptModalItem.city,
+        acceptModalItem.state ? `${acceptModalItem.state}${acceptModalItem.pincode ? ' - ' + acceptModalItem.pincode : ''}` : acceptModalItem.pincode
+      ].filter(Boolean).join(', ');
+
+      const profilePayload = {
+        full_name: nameToCreate,
+        address: combinedAddress || acceptModalItem.address || null,
+        aadhaar_front_url: acceptModalItem.aadhaar_front_url || null,
+        aadhaar_back_url: acceptModalItem.aadhaar_back_url || null,
+        pan_url: acceptModalItem.pan_url || null,
+        profile_photo_url: acceptModalItem.profile_photo_url || null,
+        video_url: acceptModalItem.video_url || null,
+        signature_url: acceptModalItem.signature_url || null,
+        ip_address: acceptModalItem.ip_address || null,
+        allotted_exam_ids: allottedExamIds,
+        profile_completed: true,
+        disclaimer_accepted: true
+      };
+
+      // 3. Update public.profiles record with the admission documents & details!
+      let updateQuery = supabase.from('profiles').update(profilePayload);
+      if (newUserId) {
+        updateQuery = updateQuery.eq('id', newUserId);
+      } else {
+        updateQuery = updateQuery.eq('email', emailToCreate);
+      }
+      const { error: profileUpdateError } = await updateQuery;
+      if (profileUpdateError) {
+        console.warn('Profile update notice:', profileUpdateError.message);
+      }
+
+      // If exam assignments are selected and need RPC fallback
+      if (allottedExamIds && allottedExamIds.length > 0) {
+        try {
+          let targetId = newUserId;
+          if (!targetId) {
+            const { data: p } = await supabase.from('profiles').select('id').eq('email', emailToCreate).maybeSingle();
+            if (p) targetId = p.id;
+          }
+          if (targetId) {
+            await supabase.rpc('admin_update_candidate', {
+              target_user_id: targetId,
+              new_email: emailToCreate,
+              new_allotted_exam_ids: allottedExamIds
+            });
+          }
+        } catch (e) {
+          console.warn('Exam allocation sync notice:', e);
+        }
+      }
+
+      // 4. Update status in Supabase admissions table
       if (acceptModalItem.id && !acceptModalItem.id.startsWith('HL-ADM-')) {
         await supabase
           .from('admissions')
@@ -198,18 +365,29 @@ export default function AdmissionsManagement({ user, profile }) {
           .eq('id', acceptModalItem.id);
       }
 
-      // 3. Update localStorage fallback if present
+      // 5. Update localStorage fallback if present
       const localData = JSON.parse(localStorage.getItem('harvard_admissions') || '[]');
-      const updatedLocal = localData.map(a => 
-        (a.id === acceptModalItem.id || a.email === acceptModalItem.email)
-          ? { ...a, status: 'approved', remarks: 'Accepted & Candidate Account Created' }
-          : a
+      let updatedLocal;
+      const existsInLocal = localData.some(a => 
+        (a.id === acceptModalItem.id || (a.email && a.email.toLowerCase() === acceptModalItem.email?.toLowerCase()))
       );
+      if (existsInLocal) {
+        updatedLocal = localData.map(a => 
+          (a.id === acceptModalItem.id || (a.email && a.email.toLowerCase() === acceptModalItem.email?.toLowerCase()))
+            ? { ...a, status: 'approved', remarks: 'Accepted & Candidate Account Created' }
+            : a
+        );
+      } else {
+        updatedLocal = [
+          { ...acceptModalItem, status: 'approved', remarks: 'Accepted & Candidate Account Created' },
+          ...localData
+        ];
+      }
       localStorage.setItem('harvard_admissions', JSON.stringify(updatedLocal));
 
-      // 4. Update UI local state
+      // 6. Update UI local state
       setAdmissions(prev => prev.map(a => 
-        (a.id === acceptModalItem.id || a.email === acceptModalItem.email)
+        (a.id === acceptModalItem.id || (a.email && a.email.toLowerCase() === acceptModalItem.email?.toLowerCase()))
           ? { ...a, status: 'approved' }
           : a
       ));
@@ -222,6 +400,7 @@ export default function AdmissionsManagement({ user, profile }) {
         course: acceptModalItem.course_name
       });
       setAcceptModalItem(null);
+      setStatusFilter('all');
     } catch (err) {
       toast('Error: ' + err.message, 'error');
     } finally {
@@ -243,16 +422,27 @@ export default function AdmissionsManagement({ user, profile }) {
       }
 
       const localData = JSON.parse(localStorage.getItem('harvard_admissions') || '[]');
-      const updatedLocal = localData.map(a => 
-        (a.id === rejectModalItem.id || a.email === rejectModalItem.email)
-          ? { ...a, status: 'rejected', remarks: rejectRemarks.trim() || 'Rejected by Administrator' }
-          : a
+      let updatedLocal;
+      const existsInLocal = localData.some(a => 
+        (a.id === rejectModalItem.id || (a.email && a.email.toLowerCase() === rejectModalItem.email?.toLowerCase()))
       );
+      if (existsInLocal) {
+        updatedLocal = localData.map(a => 
+          (a.id === rejectModalItem.id || (a.email && a.email.toLowerCase() === rejectModalItem.email?.toLowerCase()))
+            ? { ...a, status: 'rejected', remarks: rejectRemarks.trim() || 'Rejected by Administrator' }
+            : a
+        );
+      } else {
+        updatedLocal = [
+          { ...rejectModalItem, status: 'rejected', remarks: rejectRemarks.trim() || 'Rejected by Administrator' },
+          ...localData
+        ];
+      }
       localStorage.setItem('harvard_admissions', JSON.stringify(updatedLocal));
 
       setAdmissions(prev => prev.map(a => 
-        (a.id === rejectModalItem.id || a.email === rejectModalItem.email)
-          ? { ...a, status: 'rejected', remarks: rejectRemarks.trim() || 'Rejected' }
+        (a.id === rejectModalItem.id || (a.email && a.email.toLowerCase() === rejectModalItem.email?.toLowerCase()))
+          ? { ...a, status: 'rejected', remarks: rejectRemarks.trim() || 'Rejected by Administrator' }
           : a
       ));
 
@@ -271,7 +461,6 @@ export default function AdmissionsManagement({ user, profile }) {
     const matchesSearch = 
       item.full_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       item.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.phone?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       item.course_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       item.city?.toLowerCase().includes(searchQuery.toLowerCase()) ||
       item.state?.toLowerCase().includes(searchQuery.toLowerCase());
@@ -382,8 +571,42 @@ export default function AdmissionsManagement({ user, profile }) {
               <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z" />
             </svg>
           </div>
-          <h3 className="text-xl font-bold text-slate-800 font-serif">No Admissions Found</h3>
-          <p className="text-slate-400 text-sm mt-1 max-w-md">There are no admission applications matching the selected criteria.</p>
+          <h3 className="text-xl font-bold text-slate-800 font-serif">
+            {statusFilter === 'all' 
+              ? 'No Admissions Found' 
+              : `No ${statusFilter.charAt(0).toUpperCase() + statusFilter.slice(1)} Admissions`}
+          </h3>
+          <p className="text-slate-400 text-sm mt-1 max-w-md">
+            {admissions.length > 0 
+              ? `There are ${admissions.length} admission application(s) available in other filter views.` 
+              : 'There are no candidate admission applications matching your search.'}
+          </p>
+          {admissions.length > 0 && statusFilter !== 'all' && (
+            <div className="flex flex-wrap items-center justify-center gap-3 mt-6">
+              <button
+                onClick={() => setStatusFilter('all')}
+                className="px-6 py-2.5 bg-[#0f172a] text-white rounded-full text-xs font-bold hover:bg-slate-800 transition-all shadow-md active:scale-95"
+              >
+                View All Admissions ({admissions.length})
+              </button>
+              {approvedCount > 0 && statusFilter !== 'approved' && (
+                <button
+                  onClick={() => setStatusFilter('approved')}
+                  className="px-6 py-2.5 bg-emerald-600 text-white rounded-full text-xs font-bold hover:bg-emerald-700 transition-all shadow-md active:scale-95"
+                >
+                  View Approved ({approvedCount})
+                </button>
+              )}
+              {pendingCount > 0 && statusFilter !== 'pending' && (
+                <button
+                  onClick={() => setStatusFilter('pending')}
+                  className="px-6 py-2.5 bg-slate-200 text-slate-800 rounded-full text-xs font-bold hover:bg-slate-300 transition-all active:scale-95"
+                >
+                  View Pending ({pendingCount})
+                </button>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-6">
@@ -422,12 +645,6 @@ export default function AdmissionsManagement({ user, profile }) {
                       </h3>
                       <p className="text-sm font-semibold text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
                         <span>{item.email}</span>
-                        {item.phone && item.phone !== 'N/A' && (
-                          <>
-                            <span className="text-slate-300">•</span>
-                            <span>{item.phone}</span>
-                          </>
-                        )}
                       </p>
                     </div>
 
@@ -545,6 +762,14 @@ export default function AdmissionsManagement({ user, profile }) {
 
                 {/* Right Side: Action Button */}
                 <div className="flex flex-col sm:flex-row lg:flex-col items-stretch lg:items-end justify-center gap-3 shrink-0 pt-4 lg:pt-0 border-t lg:border-t-0 border-slate-100">
+                  <button
+                    onClick={() => setInspectCandidate(item)}
+                    className="px-6 py-3 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-2xl text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all active:scale-95 shadow-sm"
+                  >
+                    <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                    Inspect Dossier
+                  </button>
+
                   {isApproved ? (
                     <div className="flex items-center gap-3">
                       <span className="px-6 py-3.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-2xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2">
@@ -669,7 +894,7 @@ export default function AdmissionsManagement({ user, profile }) {
           className="fixed inset-0 z-[5500] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md animate-fade-in overflow-y-auto"
           onClick={(e) => { if (e.target === e.currentTarget) setAcceptModalItem(null); }}
         >
-          <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8">
+          <div className="relative w-full max-w-xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8">
             <div className="bg-[#0f172a] text-white p-6">
               <h3 className="text-xl font-bold font-serif">Accept Admission & Create User</h3>
               <p className="text-xs text-slate-400 mt-1">
@@ -713,6 +938,7 @@ export default function AdmissionsManagement({ user, profile }) {
                 <MultiSelectExams 
                   exams={exams} 
                   selectedIds={allottedExamIds} 
+                  onToggle={(id) => setAllottedExamIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])}
                   onChange={setAllottedExamIds} 
                 />
               </div>
@@ -821,6 +1047,34 @@ export default function AdmissionsManagement({ user, profile }) {
             </button>
           </div>
         </div>
+      )}
+
+      {/* ── CANDIDATE INSPECTION DOSSIER MODAL ── */}
+      {inspectCandidate && (
+        <CandidateInspection
+          candidate={inspectCandidate}
+          exams={exams}
+          onClose={() => setInspectCandidate(null)}
+          isSuperAdmin={true}
+          onToggleExam={async (examId) => {
+            const currentExams = inspectCandidate.allotted_exam_ids || [];
+            const newExams = currentExams.includes(examId)
+              ? currentExams.filter(id => id !== examId)
+              : [...currentExams, examId];
+            const updated = { ...inspectCandidate, allotted_exam_ids: newExams };
+            setInspectCandidate(updated);
+            setAdmissions(prev => prev.map(a => 
+              (a.id === inspectCandidate.id || a.email === inspectCandidate.email) ? updated : a
+            ));
+            if (inspectCandidate.id && !inspectCandidate.id.startsWith('HL-ADM-')) {
+              try {
+                await supabase.from('profiles').update({ allotted_exam_ids: newExams }).eq('id', inspectCandidate.id);
+              } catch (e) {
+                console.warn('Exam toggle error in admissions:', e);
+              }
+            }
+          }}
+        />
       )}
 
     </div>

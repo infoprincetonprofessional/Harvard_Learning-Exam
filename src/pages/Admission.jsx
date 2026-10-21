@@ -1245,12 +1245,18 @@ Submitted via Harvard Learning Exam Portal`;
           <p className="text-[11px] text-slate-500 leading-relaxed">
             Our admissions department will verify your records. Updates will be dispatched to <strong>{email}</strong>.
           </p>
-          <div className="pt-4 border-t border-slate-100">
-            <p className="text-sm font-bold text-slate-700">
+          <div className="pt-4 border-t border-slate-100 space-y-4">
+            <button
+              onClick={() => navigate('/login')}
+              className="w-full bg-[#1e293b] hover:bg-[#0f172a] text-white font-black py-4 px-8 rounded-2xl text-xs uppercase tracking-[0.2em] transition-all shadow-xl shadow-slate-900/10 hover:shadow-slate-900/25 hover:-translate-y-0.5 active:scale-95 flex items-center justify-center gap-2 group cursor-pointer"
+            >
+              <span>Go to Login Portal</span>
+              <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24" className="group-hover:translate-x-1 transition-transform">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
+              </svg>
+            </button>
+            <p className="text-xs text-slate-400">
               Thank you for submitting your admission application!
-            </p>
-            <p className="text-xs text-slate-400 mt-1">
-              You may close this window now.
             </p>
           </div>
         </div>

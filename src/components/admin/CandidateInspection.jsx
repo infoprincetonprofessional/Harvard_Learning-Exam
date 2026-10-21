@@ -1,24 +1,95 @@
-import React from 'react';
+import React, { useState } from 'react';
 import UserSubmissions from './UserSubmissions';
 import MultiSelectExams from './MultiSelectExams';
 
-const CandidateInspection = ({ candidate, onClose, exams = [], onToggleExam, isSuperAdmin }) => {
-  if (!candidate) return null;
+function CandidateInspectionAvatar({ candidate, className = "w-full h-full", showBadge = true }) {
+  const [imgError, setImgError] = useState(false);
+  const photo = candidate?.profile_photo_url;
+  const video = candidate?.video_url;
+
+  const isVideo = (url) => {
+    if (!url || typeof url !== 'string') return false;
+    return url.includes('statement_video') || 
+           url.includes('profile_video') || 
+           url.endsWith('.webm') || 
+           url.endsWith('.mp4') || 
+           url.startsWith('blob:') || 
+           url.startsWith('data:video');
+  };
+
+  const isPhotoAVideo = isVideo(photo);
+  const videoSrc = isPhotoAVideo ? photo : (isVideo(video) ? video : '');
+  const imageSrc = (!isPhotoAVideo && photo) ? photo : '';
+
+  const getInitials = (name) => {
+    if (!name) return 'HL';
+    const parts = name.trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  };
+
+  if (imageSrc && !imgError) {
+    return (
+      <img
+        src={imageSrc}
+        alt={candidate.full_name || 'Candidate'}
+        className={`${className} object-cover`}
+        onError={() => setImgError(true)}
+      />
+    );
+  }
+
+  if (videoSrc) {
+    return (
+      <div className={`${className} bg-slate-900 relative flex items-center justify-center overflow-hidden`}>
+        <video
+          src={`${videoSrc}#t=0.5`}
+          className="w-full h-full object-cover pointer-events-none"
+          muted
+          playsInline
+          preload="metadata"
+          onError={(e) => {
+            if (e.target.src.includes('#t=')) {
+              e.target.src = videoSrc;
+            }
+          }}
+        />
+        {showBadge && (
+          <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-slate-900/90 text-[9px] font-bold text-white flex items-center gap-1 shadow">
+            <span>🎥</span> Live Video
+          </span>
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="fixed inset-0 z-[5000] flex items-center justify-center p-4 md:p-6 backdrop-blur-2xl bg-slate-900/40 animate-fade-in font-sans">
+    <div className={`${className} bg-gradient-to-br from-[#A51C30] via-[#821424] to-[#1e293b] text-white flex items-center justify-center font-serif font-black text-2xl tracking-wider select-none`}>
+      {getInitials(candidate.full_name)}
+    </div>
+  );
+}
+
+const CandidateInspection = ({ candidate, onClose, exams = [], onToggleExam, isSuperAdmin = true }) => {
+  if (!candidate) return null;
+
+  const artifacts = [
+    { label: 'Aadhar Front', url: candidate.aadhaar_front_url, type: 'doc' },
+    { label: 'Aadhar Back', url: candidate.aadhaar_back_url, type: 'doc' },
+    { label: 'PAN Card', url: candidate.pan_url, type: 'doc' },
+    { label: 'Digital Signature', url: candidate.signature_url, type: 'sign' },
+    { label: 'Video Statement', url: candidate.video_url || (candidate.profile_photo_url?.includes('video') ? candidate.profile_photo_url : null), type: 'video' }
+  ];
+
+  return (
+    <div className="fixed inset-0 z-[5000] flex items-center justify-center p-4 md:p-6 backdrop-blur-2xl bg-slate-900/50 animate-fade-in font-sans">
       <div className="relative w-full max-w-4xl bg-white shadow-2xl rounded-[3rem] overflow-hidden flex flex-col max-h-[95vh] scale-in-center border border-slate-200">
         
         {/* Header Bar */}
-        <div className="px-10 py-6 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white/50 backdrop-blur-md">
-          <div className="flex items-center gap-5">
-            <div className="relative shrink-0">
-              <div className="absolute -inset-1 bg-gradient-to-tr from-slate-200 to-slate-100 rounded-2xl blur-sm"></div>
-              <img
-                src={candidate.profile_photo_url || 'https://via.placeholder.com/200'}
-                alt=""
-                className="relative w-12 h-12 rounded-2xl object-cover border border-slate-100 shadow-sm"
-              />
+        <div className="px-8 md:px-10 py-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white/70 backdrop-blur-md">
+          <div className="flex items-center gap-4">
+            <div className="w-12 h-12 rounded-2xl overflow-hidden border border-slate-200 shadow-sm shrink-0">
+              <CandidateInspectionAvatar candidate={candidate} showBadge={false} />
             </div>
             <div>
               <h2 className="text-xl font-black text-slate-900 leading-none tracking-tight">{candidate.full_name}</h2>
@@ -27,7 +98,8 @@ const CandidateInspection = ({ candidate, onClose, exams = [], onToggleExam, isS
           </div>
           <button
             onClick={onClose}
-            className="w-10 h-10 rounded-full bg-slate-50 flex items-center justify-center text-slate-400 hover:text-slate-900 transition-all hover:rotate-90"
+            className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-200 transition-all hover:rotate-90"
+            title="Close"
           >
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -36,58 +108,42 @@ const CandidateInspection = ({ candidate, onClose, exams = [], onToggleExam, isS
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-10 custom-scrollbar-light">
-          <div className="space-y-12">
+        <div className="flex-1 overflow-y-auto p-8 md:p-10 custom-scrollbar-light">
+          <div className="space-y-10">
             
             {/* Identification Data Section */}
-            <section className="flex flex-col md:flex-row gap-10">
-              <div className="w-48 h-48 rounded-[2.5rem] bg-slate-50 border border-slate-100 overflow-hidden shrink-0 group shadow-sm transition-all hover:shadow-xl hover:shadow-slate-200">
-                <img
-                  src={candidate.profile_photo_url || 'https://via.placeholder.com/200'}
-                  alt=""
-                  className="w-full h-full object-cover grayscale-[0.2] contrast-[1.1] transition-all group-hover:scale-110"
-                />
+            <section className="flex flex-col md:flex-row gap-8 items-start">
+              <div className="w-44 h-44 rounded-[2.5rem] bg-slate-50 border-2 border-slate-200 overflow-hidden shrink-0 shadow-md group relative">
+                <CandidateInspectionAvatar candidate={candidate} />
               </div>
 
-              <div className="flex-1 space-y-8 py-2">
-                <div className="inline-flex items-center gap-2.5 px-4 py-1.5 bg-slate-900 rounded-full text-[9px] font-black text-white uppercase tracking-widest">
+              <div className="flex-1 space-y-6 py-1">
+                <div className="inline-flex items-center gap-2 px-3.5 py-1 bg-slate-900 rounded-full text-[9px] font-black text-white uppercase tracking-widest">
                   <svg width="10" height="10" fill="white" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z"/></svg>
                   Identification Data
                 </div>
 
-                <h1 className="text-4xl font-black text-slate-900 tracking-tighter">{candidate.full_name}</h1>
+                <h1 className="text-3xl md:text-4xl font-black text-slate-900 tracking-tight font-serif">{candidate.full_name}</h1>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8 pt-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
                   <div>
-                    <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-3">Electronic Node</p>
+                    <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2">Electronic Node (Email)</p>
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-slate-400">
+                      <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-600">
                         <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 01-2.25 2.25h-15a2.25 2.25 0 01-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25m19.5 0v.243a2.25 2.25 0 01-1.07 1.916l-7.5 4.615a2.25 2.25 0 01-2.36 0L3.32 8.91a2.25 2.25 0 01-1.07-1.916V6.75" /></svg>
                       </div>
-                      <span className="text-sm font-bold text-slate-900">{candidate.email}</span>
+                      <span className="text-sm font-bold text-slate-900 select-all">{candidate.email}</span>
                     </div>
                   </div>
 
                   <div>
-                    <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-3">Vocal Link</p>
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-slate-400">
-                        <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z" /></svg>
-                      </div>
-                      <span className={`text-sm font-bold ${isSuperAdmin ? 'text-slate-900' : 'text-slate-400 italic'}`}>
-                        {isSuperAdmin ? (candidate.phone || 'No phone') : '+91 XXXXXX'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="md:col-span-2">
-                    <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-3">Physical Location</p>
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-slate-50 flex items-center justify-center text-slate-400">
+                    <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2">Physical Location (Address)</p>
+                    <div className="flex items-start gap-3">
+                      <div className="w-9 h-9 rounded-xl bg-slate-100 flex items-center justify-center text-slate-600 shrink-0 mt-0.5">
                         <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z" /></svg>
                       </div>
-                      <span className={`text-sm font-bold ${isSuperAdmin ? 'text-slate-900' : 'text-slate-400 italic'}`}>
-                        {isSuperAdmin ? (candidate.address || 'No location') : 'Masked for Security'}
+                      <span className="text-sm font-bold text-slate-900 leading-relaxed">
+                        {candidate.address || <span className="text-slate-400 italic font-normal">No location recorded</span>}
                       </span>
                     </div>
                   </div>
@@ -96,57 +152,58 @@ const CandidateInspection = ({ candidate, onClose, exams = [], onToggleExam, isS
             </section>
 
             {/* Identity Artifacts Section */}
-            <section className="space-y-6">
+            <section className="space-y-4">
               <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-slate-50 flex items-center justify-center text-slate-900">
+                <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-slate-900">
                   <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M19.5 14.25v-2.625a3.375 3.375 0 00-3.375-3.375h-1.5A1.125 1.125 0 0113.5 7.125v-1.5a3.375 3.375 0 00-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 00-9-9z"/></svg>
                 </div>
-                <h3 className="text-lg font-black text-slate-900">Identity Artifacts</h3>
+                <h3 className="text-lg font-black text-slate-900">Identity Artifacts & Documentation</h3>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {[
-                  { label: 'Aadhar Front', url: candidate.aadhaar_front_url },
-                  { label: 'Aadhar Back', url: candidate.aadhaar_back_url },
-                  { label: 'PAN Card', url: candidate.pan_url }
-                ].map((doc, idx) => (
-                  <div key={idx} className="bg-slate-50/50 rounded-[2rem] border border-slate-100 p-8 space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-5">
+                {artifacts.map((doc, idx) => (
+                  <div key={idx} className="bg-slate-50/80 rounded-[1.75rem] border border-slate-200/80 p-5 space-y-4 shadow-sm hover:shadow-md transition-shadow">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-4">
-                        <div className="w-10 h-10 rounded-xl bg-white flex items-center justify-center text-slate-400 border border-slate-100">
-                          <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M2.25 15.75l5.159-5.159a2.25 2.25 0 013.182 0l5.159 5.159m-1.5-1.5l1.409-1.409a2.25 2.25 0 013.182 0l2.909 2.909m-18 3.75h16.5a1.5 1.5 0 001.5-1.5V6a1.5 1.5 0 00-1.5-1.5H3.75A1.5 1.5 0 002.25 6v12a1.5 1.5 0 001.5 1.5zm10.5-11.25h.008v.008h-.008V8.25zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" /></svg>
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center text-slate-600 border border-slate-200">
+                          {doc.type === 'video' ? '🎥' : doc.type === 'sign' ? '✍️' : '📄'}
                         </div>
                         <div>
                           <p className="text-xs font-black text-slate-900 tracking-tight">{doc.label}</p>
-                          <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Verified Artifact</p>
+                          <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
+                            {doc.url ? 'Verified Artifact' : 'Pending Upload'}
+                          </p>
                         </div>
                       </div>
-                      <div className={`w-2 h-2 rounded-full ${doc.url ? 'bg-emerald-500 shadow-emerald-500/20' : 'bg-slate-300 shadow-slate-300/20'} shadow-lg animate-pulse`}></div>
+                      <div className={`w-2 h-2 rounded-full ${doc.url ? 'bg-emerald-500 shadow-emerald-500/30' : 'bg-slate-300'} shadow-md`}></div>
                     </div>
 
-                    <div className="aspect-video bg-white rounded-2xl border border-slate-100 flex flex-col items-center justify-center relative overflow-hidden group">
-                      {!isSuperAdmin ? (
-                        <div className="flex flex-col items-center gap-3">
-                          <div className="w-14 h-14 rounded-full bg-slate-50 flex items-center justify-center text-slate-400 shadow-inner border border-slate-100">
-                            <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" /></svg>
-                          </div>
-                          <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Masked for Security</p>
-                        </div>
-                      ) : doc.url ? (
-                        doc.url.toLowerCase().includes('.pdf') ? (
-                          <a href={doc.url} target="_blank" rel="noopener noreferrer" className="flex flex-col items-center gap-2 text-indigo-500 hover:text-indigo-600 transition-colors">
-                            <svg width="40" height="40" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                            <span className="text-[10px] font-bold uppercase tracking-widest">View PDF</span>
+                    <div className="aspect-video bg-white rounded-xl border border-slate-200 flex flex-col items-center justify-center relative overflow-hidden group">
+                      {doc.url ? (
+                        doc.type === 'video' || doc.url.includes('.webm') || doc.url.includes('.mp4') || doc.url.includes('video') ? (
+                          <video 
+                            src={doc.url} 
+                            controls 
+                            playsInline 
+                            className="w-full h-full object-cover" 
+                          />
+                        ) : doc.url.toLowerCase().includes('.pdf') ? (
+                          <a href={doc.url} target="_blank" rel="noopener noreferrer" className="flex flex-col items-center gap-2 text-indigo-600 hover:text-indigo-800 transition-colors p-4 text-center">
+                            <svg width="32" height="32" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                            <span className="text-[10px] font-black uppercase tracking-widest">Open PDF Document ↗</span>
                           </a>
                         ) : (
-                          <a href={doc.url} target="_blank" rel="noopener noreferrer" className="w-full h-full">
-                            <img src={doc.url} alt={doc.label} className="w-full h-full object-cover transition-transform group-hover:scale-110" />
+                          <a href={doc.url} target="_blank" rel="noopener noreferrer" className="w-full h-full block relative" title="Click to view full size">
+                            <img src={doc.url} alt={doc.label} className="w-full h-full object-contain p-1 transition-transform group-hover:scale-105" />
+                            <div className="absolute inset-0 bg-slate-900/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity text-white text-[10px] font-black uppercase tracking-wider backdrop-blur-[2px]">
+                              View Full Size ↗
+                            </div>
                           </a>
                         )
                       ) : (
-                        <div className="flex flex-col items-center gap-2 text-slate-300">
-                          <svg width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
-                          <span className="text-[10px] font-bold uppercase tracking-widest">Not Uploaded</span>
+                        <div className="flex flex-col items-center gap-1.5 text-slate-300">
+                          <svg width="28" height="28" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
+                          <span className="text-[10px] font-bold uppercase tracking-widest text-slate-400">Not Uploaded</span>
                         </div>
                       )}
                     </div>
@@ -155,26 +212,29 @@ const CandidateInspection = ({ candidate, onClose, exams = [], onToggleExam, isS
               </div>
             </section>
 
-            {/* ALLOCATED EXAMINATIONS */}
-            <section className="space-y-6 relative z-[60]">
+            {/* ALLOCATED EXAMINATIONS (Interactive assignment) */}
+            <section className="space-y-3 relative z-[60] bg-slate-50/60 p-6 rounded-[2rem] border border-slate-200">
               <MultiSelectExams 
                 exams={exams}
                 selectedIds={candidate.allotted_exam_ids || []}
                 onToggle={onToggleExam}
                 label="Allocated Examinations"
-                readOnly={true}
+                readOnly={false}
               />
+              <p className="text-[11px] font-medium text-slate-500 ml-1">
+                ⚡ Click examinations to allocate or remove. Assignments save automatically to the candidate's account.
+              </p>
             </section>
 
             {/* Performance & Exam Data Section */}
-            <section className="space-y-6 pb-10">
+            <section className="space-y-4 pb-6">
               <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-slate-50 flex items-center justify-center text-slate-900">
+                <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-slate-900">
                   <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M7.5 14.25v2.25m3-4.5v4.5m3-6.75v6.75m3-9v9M6 20.25h12A2.25 2.25 0 0020.25 18V6A2.25 2.25 0 0018 3.75H6A2.25 2.25 0 003.75 6v12A2.25 2.25 0 006 20.25z"/></svg>
                 </div>
                 <h3 className="text-lg font-black text-slate-900">Performance & Exam Records</h3>
               </div>
-              <div className="p-8 rounded-[2rem] bg-slate-50 border border-slate-100">
+              <div className="p-6 md:p-8 rounded-[2rem] bg-slate-50 border border-slate-200">
                  <UserSubmissions userId={candidate.id} />
               </div>
             </section>
@@ -183,10 +243,10 @@ const CandidateInspection = ({ candidate, onClose, exams = [], onToggleExam, isS
         </div>
 
         {/* Footer Actions */}
-        <div className="px-10 py-8 border-t border-slate-100 bg-slate-50/50 shrink-0 flex justify-center">
+        <div className="px-8 md:px-10 py-6 border-t border-slate-100 bg-slate-50/70 shrink-0 flex justify-center">
           <button
             onClick={onClose}
-            className="px-12 py-4 bg-slate-900 text-white rounded-2xl font-black text-xs uppercase tracking-[0.2em] shadow-xl shadow-slate-900/20 hover:shadow-slate-900/40 hover:-translate-y-1 transition-all active:scale-95"
+            className="px-12 py-3.5 bg-slate-900 text-white rounded-2xl font-black text-xs uppercase tracking-[0.2em] shadow-xl shadow-slate-900/20 hover:shadow-slate-900/40 hover:-translate-y-0.5 transition-all active:scale-95"
           >
             Terminate Inspection
           </button>

@@ -67,8 +67,14 @@ const CompleteProfile = ({ profile, user, onComplete }) => {
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [error, setError] = useState('');
   const videoRef = useRef(null);
-  const canvasRef = useRef(null);
   const navigate = useNavigate();
+
+  React.useEffect(() => {
+    // Candidates who completed admission bypass old KYC and go directly to Candidate Dashboard
+    if (profile?.profile_completed || profile?.role === 'candidate') {
+      navigate('/', { replace: true });
+    }
+  }, [profile, navigate]);
 
   const availableCities = selectedState ? INDIA_STATES_CITIES[selectedState] || [] : [];
 

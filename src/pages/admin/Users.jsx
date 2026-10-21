@@ -6,6 +6,65 @@ import CreateUser from '../../components/admin/CreateUser';
 import CandidateInspection from '../../components/admin/CandidateInspection';
 import { useConfirm, useToast } from '../../components/common/AlertProvider';
 
+function UserAvatarBadge({ user }) {
+  const [imgError, setImgError] = useState(false);
+  const photo = user?.profile_photo_url;
+  const video = user?.video_url;
+
+  const isVideo = (url) => {
+    if (!url || typeof url !== 'string') return false;
+    return url.includes('statement_video') || 
+           url.includes('profile_video') || 
+           url.endsWith('.webm') || 
+           url.endsWith('.mp4') || 
+           url.startsWith('blob:') || 
+           url.startsWith('data:video');
+  };
+
+  const isPhotoAVideo = isVideo(photo);
+  const videoSrc = isPhotoAVideo ? photo : (isVideo(video) ? video : '');
+  const imageSrc = (!isPhotoAVideo && photo) ? photo : '';
+
+  const getInitials = (name) => {
+    if (!name) return 'HL';
+    const parts = name.trim().split(/\s+/);
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  };
+
+  if (imageSrc && !imgError) {
+    return (
+      <img
+        src={imageSrc}
+        alt=""
+        className="w-full h-full object-cover"
+        onError={() => setImgError(true)}
+      />
+    );
+  }
+
+  if (videoSrc) {
+    return (
+      <div className="w-full h-full bg-slate-900 relative flex items-center justify-center overflow-hidden">
+        <video
+          src={`${videoSrc}#t=0.5`}
+          className="w-full h-full object-cover pointer-events-none"
+          muted
+          playsInline
+          preload="metadata"
+        />
+        <span className="absolute bottom-1 right-1 text-[8px] bg-slate-900/80 text-white rounded px-1">🎥</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="w-full h-full bg-gradient-to-br from-[#A51C30] to-[#1e293b] text-white flex items-center justify-center font-serif font-black text-lg select-none">
+      {getInitials(user?.full_name)}
+    </div>
+  );
+}
+
 const Users = ({ user, profile: activeProfile }) => {
   const confirm = useConfirm();
   const toast = useToast();
@@ -22,7 +81,10 @@ const Users = ({ user, profile: activeProfile }) => {
   const [showCreateAdmin, setShowCreateAdmin] = useState(false);
   const navigate = useNavigate();
 
-  const isSuperAdmin = user?.email === 'support@harvardlearning.in' || user?.email === 'kabirhaldar4444@gmail.com';
+  const isSuperAdmin = user?.email === 'support@harvardlearning.in' || 
+                       user?.email === 'kabirhaldar4444@gmail.com' ||
+                       user?.email === 'info@harvardlearning.com' ||
+                       activeProfile?.role === 'admin';
 
   useEffect(() => {
     fetchUsers();
@@ -41,7 +103,79 @@ const Users = ({ user, profile: activeProfile }) => {
     }
 
     const { data, error } = await query;
-    if (data) setUsers(data);
+    let profilesList = data || [];
+
+    // Fetch admissions from DB & local storage to enrich candidates missing profile picture, phone, address, and docs
+    try {
+      let admissionsList = [];
+      try {
+        const { data: admData } = await supabase.from('admissions').select('*');
+        if (admData && admData.length > 0) admissionsList = admData;
+      } catch (err) {
+        // Table may not exist yet
+      }
+
+      const localAdmissions = JSON.parse(localStorage.getItem('harvard_admissions') || '[]');
+      const mergedAdmissions = [...admissionsList];
+      localAdmissions.forEach(la => {
+        if (!mergedAdmissions.some(a => (a.id === la.id || (a.email && a.email.toLowerCase() === la.email?.toLowerCase())))) {
+          mergedAdmissions.push(la);
+        }
+      });
+
+      profilesList = profilesList.map(prof => {
+        const match = mergedAdmissions.find(a => 
+          a.email && prof.email && a.email.trim().toLowerCase() === prof.email.trim().toLowerCase()
+        );
+
+        if (match) {
+          const combinedAddress = [
+            match.address,
+            match.city,
+            match.state ? `${match.state}${match.pincode ? ' - ' + match.pincode : ''}` : match.pincode
+          ].filter(Boolean).join(', ');
+
+          const hasMissingFields = !prof.profile_photo_url || !prof.aadhaar_front_url || !prof.address;
+
+          const enriched = {
+            ...prof,
+            phone: (prof.phone && prof.phone !== 'N/A') ? prof.phone : ((match.phone && match.phone !== 'N/A') ? match.phone : prof.phone),
+            address: prof.address || combinedAddress || match.address || null,
+            profile_photo_url: prof.profile_photo_url || match.profile_photo_url || match.video_url || null,
+            video_url: prof.video_url || match.video_url || null,
+            aadhaar_front_url: prof.aadhaar_front_url || match.aadhaar_front_url || null,
+            aadhaar_back_url: prof.aadhaar_back_url || match.aadhaar_back_url || null,
+            pan_url: prof.pan_url || match.pan_url || null,
+            signature_url: prof.signature_url || match.signature_url || null,
+            ip_address: prof.ip_address || match.ip_address || null,
+            course_name: match.course_name || prof.course_name || null
+          };
+
+          // Self-heal profile in Supabase database in background
+          if (hasMissingFields) {
+            supabase.from('profiles').update({
+              phone: enriched.phone,
+              address: enriched.address,
+              profile_photo_url: enriched.profile_photo_url,
+              video_url: enriched.video_url,
+              aadhaar_front_url: enriched.aadhaar_front_url,
+              aadhaar_back_url: enriched.aadhaar_back_url,
+              pan_url: enriched.pan_url,
+              signature_url: enriched.signature_url,
+              ip_address: enriched.ip_address,
+              profile_completed: true
+            }).eq('id', prof.id).then(() => {}).catch(() => {});
+          }
+
+          return enriched;
+        }
+        return prof;
+      });
+    } catch (e) {
+      console.warn('Admission profile sync notice:', e);
+    }
+
+    setUsers(profilesList);
     setLoading(false);
   };
 
@@ -119,20 +253,35 @@ const Users = ({ user, profile: activeProfile }) => {
       : [...currentExams, examId];
 
     // Optimistic Update
-    setSelectedUser({ ...selectedUser, allotted_exam_ids: newExams });
+    const updated = { ...selectedUser, allotted_exam_ids: newExams };
+    setSelectedUser(updated);
+    setUsers(prev => prev.map(u => u.id === selectedUser.id ? updated : u));
 
+    // Direct update to profiles
     const { error } = await supabase
       .from('profiles')
       .update({ allotted_exam_ids: newExams })
       .eq('id', selectedUser.id);
 
     if (error) {
-      toast('Error updating assignments: ' + error.message, 'error');
-      // Rollback
-      setSelectedUser({ ...selectedUser, allotted_exam_ids: currentExams });
-    } else {
-      setUsers(users.map(u => u.id === selectedUser.id ? { ...u, allotted_exam_ids: newExams } : u));
+      // Fallback via RPC
+      const { error: rpcError } = await supabase.rpc('admin_update_candidate', {
+        target_user_id: selectedUser.id,
+        new_email: selectedUser.email,
+        new_allotted_exam_ids: newExams
+      });
+
+      if (rpcError) {
+        toast('Error updating assignments: ' + (error.message || rpcError.message), 'error');
+        // Rollback
+        const rollback = { ...selectedUser, allotted_exam_ids: currentExams };
+        setSelectedUser(rollback);
+        setUsers(prev => prev.map(u => u.id === selectedUser.id ? rollback : u));
+        return;
+      }
     }
+
+    toast('Exam assignment updated successfully!', 'success');
   };
 
   const filteredUsers = users.filter(u =>
@@ -250,11 +399,7 @@ const Users = ({ user, profile: activeProfile }) => {
                       <div className="relative">
                         <div className="absolute -inset-2 bg-gradient-to-tr from-[#A51C30] to-[#C49619] rounded-[2rem] blur-xl opacity-0 group-hover:opacity-20 transition-opacity duration-700"></div>
                         <div className="relative w-20 h-20 bg-slate-50 rounded-[1.8rem] flex items-center justify-center border border-slate-100 overflow-hidden shadow-inner">
-                          {u.profile_photo_url ? (
-                            <img src={u.profile_photo_url} alt="" className="w-full h-full object-cover" />
-                          ) : (
-                            <svg className="w-10 h-10 text-slate-200" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clipRule="evenodd"></path></svg>
-                          )}
+                          <UserAvatarBadge user={u} />
                         </div>
                       </div>
                       <div className="flex-1 min-w-0">

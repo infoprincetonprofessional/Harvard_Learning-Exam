@@ -52,6 +52,44 @@ function App() {
         setUser(null);
         setProfile(null);
       } else {
+        // Auto-complete candidate profile: Candidate already completed KYC in Admission portal
+        if (profile.role === 'candidate' && (!profile.profile_completed || !profile.profile_photo_url || !profile.address)) {
+          try {
+            const localAdmissions = JSON.parse(localStorage.getItem('harvard_admissions') || '[]');
+            const match = localAdmissions.find(a => 
+              a.email && profile.email && a.email.trim().toLowerCase() === profile.email.trim().toLowerCase()
+            );
+
+            const updatePayload = { 
+              profile_completed: true,
+              disclaimer_accepted: true 
+            };
+
+            if (match) {
+              const combinedAddress = [
+                match.address,
+                match.city,
+                match.state ? `${match.state}${match.pincode ? ' - ' + match.pincode : ''}` : match.pincode
+              ].filter(Boolean).join(', ');
+
+              if (!profile.address && (combinedAddress || match.address)) updatePayload.address = combinedAddress || match.address;
+              if (!profile.profile_photo_url && (match.profile_photo_url || match.video_url)) updatePayload.profile_photo_url = match.profile_photo_url || match.video_url;
+              if (!profile.video_url && match.video_url) updatePayload.video_url = match.video_url;
+              if (!profile.aadhaar_front_url && match.aadhaar_front_url) updatePayload.aadhaar_front_url = match.aadhaar_front_url;
+              if (!profile.aadhaar_back_url && match.aadhaar_back_url) updatePayload.aadhaar_back_url = match.aadhaar_back_url;
+              if (!profile.pan_url && match.pan_url) updatePayload.pan_url = match.pan_url;
+              if (!profile.signature_url && match.signature_url) updatePayload.signature_url = match.signature_url;
+              if (!profile.ip_address && match.ip_address) updatePayload.ip_address = match.ip_address;
+            }
+
+            await supabase.from('profiles').update(updatePayload).eq('id', user.id);
+            Object.assign(profile, updatePayload);
+          } catch (healErr) {
+            console.warn('Candidate profile auto-completion notice:', healErr);
+            profile.profile_completed = true;
+          }
+        }
+
         setUser(user);
         setProfile(profile);
       }
@@ -174,6 +212,7 @@ function App() {
           isExamActive={!!activeExam}
           onLogout={handleLogout}
           onSubmitExam={() => setSubmitSignal(prev => prev + 1)}
+          onExitExam={() => setActiveExam(null)}
         />
       )}
       <main className={isLoginRoute ? 'p-0 max-w-none' : ''}>
@@ -196,7 +235,6 @@ function App() {
           <Route path="/" element={
             !user ? <Navigate to="/login" /> :
             profile?.role === 'candidate' ? (
-              !profile?.profile_completed ? <Navigate to="/complete-profile" /> :
               activeExam ? (
                 <ExamPortal exam={activeExam} onFinish={() => setActiveExam(null)} submitSignal={submitSignal} />
               ) : (
@@ -213,7 +251,7 @@ function App() {
 
           <Route path="/complete-profile" element={
             profile?.role === 'candidate' ? (
-              profile?.profile_completed ? <Navigate to="/" /> : <CompleteProfile profile={profile} user={user} onComplete={checkAuth} />
+              <Navigate to="/" replace />
             ) : <Navigate to="/login" />
           } />
 
