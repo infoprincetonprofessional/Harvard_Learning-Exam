@@ -184,15 +184,40 @@ export default function Admission() {
   const startCamera = async () => {
     try {
       setErrorMsg('');
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }, 
+        audio: true 
+      });
       setVideoStream(stream);
       setIsCameraActive(true);
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
+        videoRef.current.play().catch(e => console.warn('Preview play notice:', e));
       }
     } catch (err) {
-      console.error('Camera/mic access error:', err);
-      setErrorMsg('Camera and Microphone permissions are required to record your live video statement. Please allow permissions.');
+      console.warn('Primary camera/mic constraints notice, trying basic fallback:', err);
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        setVideoStream(stream);
+        setIsCameraActive(true);
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(e => console.warn('Preview play notice:', e));
+        }
+      } catch (audioVideoErr) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          setVideoStream(stream);
+          setIsCameraActive(true);
+          if (videoRef.current) {
+            videoRef.current.srcObject = stream;
+            videoRef.current.play().catch(e => console.warn('Preview play notice:', e));
+          }
+        } catch (finalErr) {
+          console.error('Camera/mic access error:', finalErr);
+          setErrorMsg('Camera and Microphone permissions are required to record your live video statement. Please allow camera permissions in your browser.');
+        }
+      }
     }
   };
 
@@ -201,8 +226,39 @@ export default function Admission() {
       videoStream.getTracks().forEach(track => track.stop());
       setVideoStream(null);
     }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
     setIsCameraActive(false);
   };
+
+  // Ensure live video stream is always attached and playing in preview
+  useEffect(() => {
+    if (isCameraActive && videoStream && videoRef.current && !recordedVideoUrl) {
+      if (videoRef.current.srcObject !== videoStream) {
+        videoRef.current.srcObject = videoStream;
+      }
+      videoRef.current.play().catch(err => {
+        console.warn('Live preview play notice:', err);
+      });
+    }
+  }, [videoStream, isCameraActive, recordedVideoUrl]);
+
+  // Automatically start camera preview when advancing to Step 2
+  useEffect(() => {
+    if (step === 2 && !isCameraActive && !recordedVideoUrl) {
+      startCamera();
+    }
+  }, [step]);
+
+  // Clean up media tracks on unmount
+  useEffect(() => {
+    return () => {
+      if (videoStream) {
+        videoStream.getTracks().forEach(t => t.stop());
+      }
+    };
+  }, [videoStream]);
 
   const captureFrameFromLiveVideo = () => {
     try {
@@ -262,8 +318,20 @@ export default function Admission() {
   };
 
   const startRecording = () => {
-    if (!videoStream) return;
+    if (!videoStream) {
+      setErrorMsg('Camera stream not found. Opening camera now...');
+      startCamera();
+      return;
+    }
     recordedChunksRef.current = [];
+
+    // Ensure preview video element is actively playing the stream
+    if (videoRef.current) {
+      if (videoRef.current.srcObject !== videoStream) {
+        videoRef.current.srcObject = videoStream;
+      }
+      videoRef.current.play().catch(e => console.warn('Preview play notice:', e));
+    }
     
     try {
       const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
@@ -1420,7 +1488,19 @@ Submitted via Harvard Learning Exam Portal`;
                   <div className="relative rounded-2xl overflow-hidden bg-slate-950 aspect-video max-h-[340px] flex items-center justify-center border border-slate-800 shadow-inner">
                     
                     {isCameraActive && !recordedVideoUrl && (
-                      <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover"></video>
+                      <video 
+                        ref={(el) => {
+                          videoRef.current = el;
+                          if (el && videoStream && el.srcObject !== videoStream) {
+                            el.srcObject = videoStream;
+                            el.play().catch(e => console.warn('Preview play notice:', e));
+                          }
+                        }} 
+                        autoPlay 
+                        playsInline 
+                        muted 
+                        className="w-full h-full object-cover"
+                      ></video>
                     )}
 
                     {recordedVideoUrl && (
@@ -1725,19 +1805,170 @@ Submitted via Harvard Learning Exam Portal`;
                   </div>
                 </div>
 
-                {/* 2E: LEGAL TERMS ACKNOWLEDGEMENT */}
-                <label className="flex items-start gap-3 bg-slate-50 p-4.5 rounded-2xl border border-slate-200 cursor-pointer">
-                  <input 
-                    type="checkbox"
-                    required
-                    checked={termsAccepted}
-                    onChange={(e) => setTermsAccepted(e.target.checked)}
-                    className="mt-1 w-4 h-4 text-[#A51C30] rounded border-slate-300 focus:ring-[#A51C30]"
-                  />
-                  <span className="text-xs text-slate-700 leading-relaxed font-medium">
-                    I certify that all details, identity documents, digital signature, and live video statement submitted are genuine. I agree to the terms and policies of Harvard Learning.
-                  </span>
-                </label>
+                {/* 2E: LEGAL ACKNOWLEDGEMENT & COMPLIANCE AGREEMENT */}
+                <div className="space-y-4 pt-2">
+                  <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                    <h4 className="font-black text-slate-900 text-sm font-serif uppercase tracking-wider flex items-center gap-2">
+                      <span>⚖️</span> LEGAL ACKNOWLEDGEMENT & COMPLIANCE
+                    </h4>
+                    <span className="text-[10px] font-bold text-[#A51C30] uppercase tracking-widest bg-rose-50 px-2.5 py-1 rounded-full border border-rose-100">
+                      Mandatory Reading
+                    </span>
+                  </div>
+
+                  {/* Scrollable Comprehensive Legal Document Container */}
+                  <div className="p-5 md:p-6 bg-white rounded-2xl border border-slate-200 shadow-inner max-h-80 overflow-y-auto space-y-6 text-xs text-slate-600 custom-scrollbar-light leading-relaxed">
+                    
+                    {/* Section 1 */}
+                    <div className="space-y-2">
+                      <h5 className="font-black text-slate-900 text-xs font-serif uppercase tracking-wide flex items-center gap-2 text-[#A51C30]">
+                        <span>1.</span> Identity Verification and Authentication
+                      </h5>
+                      <p>
+                        To ensure the integrity of the examination process and to prevent proxy attendance, the Candidate hereby authorizes the Portal to record a live video statement at the commencement of and/or during the examination. This video will be used solely to authenticate the Candidate’s identity against registered records and acknowledge their enrollment in the program. Failure to provide a clear video statement or any attempt to bypass this authentication may result in immediate disqualification.
+                      </p>
+                    </div>
+
+                    {/* Section 2 */}
+                    <div className="space-y-2 border-t border-slate-100 pt-4">
+                      <h5 className="font-black text-slate-900 text-xs font-serif uppercase tracking-wide flex items-center gap-2 text-[#A51C30]">
+                        <span>2.</span> Purpose of Certification and Employment Disclaimer
+                      </h5>
+                      <p>
+                        The Candidate acknowledges and agrees that this certification is intended solely for personal and professional growth.
+                      </p>
+                      <div className="space-y-1.5 pl-3 border-l-2 border-rose-200">
+                        <p>
+                          <strong className="text-slate-800">No Guarantee of Employment:</strong> Successful completion of the exam and issuance of a certificate does not guarantee a job offer, placement, or any form of employment.
+                        </p>
+                        <p>
+                          <strong className="text-slate-800">No Guarantee of Financial Increase:</strong> This certification does not entitle the Candidate to a salary hike, promotion, or bonus from any current or future employer.
+                        </p>
+                      </div>
+                      <p className="italic text-slate-500">
+                        The Portal and its affiliates are not liable for any career expectations not met following the attainment of this certification.
+                      </p>
+                    </div>
+
+                    {/* Section 3 */}
+                    <div className="space-y-2 border-t border-slate-100 pt-4">
+                      <h5 className="font-black text-slate-900 text-xs font-serif uppercase tracking-wide flex items-center gap-2 text-[#A51C30]">
+                        <span>3.</span> Academic Integrity
+                      </h5>
+                      <p>
+                        The Candidate agrees to complete the examination independently without the use of unauthorized materials, AI tools, or external assistance. Any detected malpractice will lead to the permanent banning of the Candidate’s profile and the nullification of any previous results.
+                      </p>
+                    </div>
+
+                    {/* Section 4 */}
+                    <div className="space-y-2 border-t border-slate-100 pt-4">
+                      <h5 className="font-black text-slate-900 text-xs font-serif uppercase tracking-wide flex items-center gap-2 text-[#A51C30]">
+                        <span>4.</span> Limitation of Liability
+                      </h5>
+                      <p>
+                        The Portal shall not be held responsible for technical failures on the Candidate’s end, including but not limited to internet connectivity issues, hardware malfunctions, or power outages during the examination session.
+                      </p>
+                    </div>
+
+                    {/* FINAL DECLARATION & FULL AGREEMENT */}
+                    <div className="space-y-4 border-t-2 border-slate-200 pt-5">
+                      <h5 className="font-black text-slate-900 text-xs font-serif uppercase tracking-widest text-center py-1 bg-slate-100 rounded-lg">
+                        FINAL DECLARATION & FULL AGREEMENT
+                      </h5>
+
+                      {/* SERVICE DELIVERY */}
+                      <div className="space-y-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                        <h6 className="font-black text-slate-900 text-[11px] uppercase tracking-wider text-[#A51C30]">
+                          SERVICE DELIVERY
+                        </h6>
+                        <ul className="space-y-1.5 list-disc pl-4 text-[11px]">
+                          <li><strong>Enrollment Process:</strong> Customers visit the Harvard Learning website and fill out the Enrollment Form. After form submission, Our team connects with the customer.</li>
+                          <li><strong>Process Flow:</strong> A detailed email is shared explaining the complete process flow and fee structure. Payments may also be accepted directly through an authorized professional expert trainer account, where applicable.</li>
+                          <li><strong>Explanation:</strong> During the call, the team explains the course structure, learning journey, and assessment-to-certification flow. Customer then confirms participation.</li>
+                          <li><strong>Fee Payment:</strong> Upon completion, a GST-compliant invoice is issued within 6 hours. Study materials are shared within 24h.</li>
+                          <li><strong>Pre-Exam:</strong> Conducted within 24–48 hours of fee payment to assess initial understanding. Results shared within 24–48h.</li>
+                          <li><strong>Certificate:</strong> A Pre-Board Professional Certificate is issued with "Under Training" mentioned.</li>
+                          <li><strong>Reward:</strong> Customers scoring above 80% become eligible for a gift from four available options.</li>
+                          <li><strong>Training:</strong> Access to recorded video lectures within 15 days. Duration is 90–120 days.</li>
+                          <li><strong>Final Exam:</strong> Conducted between 90-120 days.</li>
+                          <li><strong>Final Certificate:</strong> Issued upon successful completion, clearly stating status as "Certified."</li>
+                          <li><strong>Support:</strong> Team remains in contact for guidance throughout.</li>
+                        </ul>
+                      </div>
+
+                      {/* TERMS & CONDITIONS */}
+                      <div className="space-y-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                        <h6 className="font-black text-slate-900 text-[11px] uppercase tracking-wider text-[#A51C30]">
+                          TERMS & CONDITIONS
+                        </h6>
+                        <ul className="space-y-1.5 list-disc pl-4 text-[11px]">
+                          <li><strong>Delivery:</strong> Complete course delivered within 90-120 days.</li>
+                          <li><strong>Access:</strong> Invoice, materials, and videos within 10 working days.</li>
+                          <li><strong>Exams:</strong> Pre-Board (24-48h) and Final (90-120 days) attempts.</li>
+                          <li><strong>Certification:</strong> Final PC Softcopy indicates "Successfully Certified." Abbreviation format used (e.g., "RCT" for Resilience Coach Training).</li>
+                          <li><strong>Training Format:</strong> No live sessions. Materials shared once via email and are non-transferable.</li>
+                          <li><strong>Exam Policy:</strong> Multiple attempts are NOT permitted for any exam.</li>
+                          <li><strong>Rewards:</strong> 80%+ scorers eligible for gifts worth 50k-100k. Consent required for promotional use of photograph.</li>
+                        </ul>
+                      </div>
+
+                      {/* PRIVACY POLICY */}
+                      <div className="space-y-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                        <h6 className="font-black text-slate-900 text-[11px] uppercase tracking-wider text-[#A51C30]">
+                          PRIVACY POLICY
+                        </h6>
+                        <ul className="space-y-1.5 list-disc pl-4 text-[11px]">
+                          <li><strong>Information We Collect:</strong> Personal, payment, course progress, and technical data (IP, device info).</li>
+                          <li><strong>Usage:</strong> To process enrollment, provide access, communicate, and improve services. We do NOT sell data.</li>
+                          <li><strong>Data Security:</strong> Stored securely in encrypted databases. Only authorized personnel have access.</li>
+                          <li><strong>Retention & Rights:</strong> Data retained as necessary. Candidates can request access, correction, or deletion via support.</li>
+                        </ul>
+                      </div>
+
+                      {/* REFUND POLICY */}
+                      <div className="space-y-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                        <h6 className="font-black text-slate-900 text-[11px] uppercase tracking-wider text-[#A51C30]">
+                          REFUND POLICY
+                        </h6>
+                        <ul className="space-y-1.5 list-disc pl-4 text-[11px]">
+                          <li><strong>No Refund:</strong> Not applicable after attempting any exam (Pre-Board or Final).</li>
+                          <li><strong>90% Refund:</strong> Applicable ONLY before attempting any exam and if requested within 24 hours of payment.</li>
+                          <li><strong>Deductions:</strong> A 10% deduction applies to all approved refunds to cover administrative and content access costs.</li>
+                          <li><strong>Procedure:</strong> Written request via support@harvardlearning.info including full credentials and receipt.</li>
+                          <li><strong>Non-Refundable Cases:</strong> Partial completion, delayed progress, accessed content, or general dissatisfaction.</li>
+                        </ul>
+                      </div>
+
+                      {/* LEGAL NOTICE */}
+                      <div className="space-y-2 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                        <h6 className="font-black text-slate-900 text-[11px] uppercase tracking-wider text-[#A51C30]">
+                          LEGAL NOTICE
+                        </h6>
+                        <ul className="space-y-1.5 list-disc pl-4 text-[11px]">
+                          <li><strong>Independent Org:</strong> Harvard Learning is an independent entity not affiliated with other bodies.</li>
+                          <li><strong>Employment:</strong> Programs are for skill development only; NO guarantee of job placement or financial gain.</li>
+                          <li><strong>Third-Party:</strong> No liability for losses from third-party recommendations or representations.</li>
+                        </ul>
+                      </div>
+
+                    </div>
+
+                  </div>
+
+                  {/* Mandatory Checkbox Agreement */}
+                  <label className="flex items-start gap-3.5 bg-rose-50/60 hover:bg-rose-50 p-4.5 rounded-2xl border border-rose-200/80 cursor-pointer transition-colors shadow-sm">
+                    <input 
+                      type="checkbox"
+                      required
+                      checked={termsAccepted}
+                      onChange={(e) => setTermsAccepted(e.target.checked)}
+                      className="mt-1 w-4 h-4 text-[#A51C30] rounded border-slate-300 focus:ring-[#A51C30]"
+                    />
+                    <span className="text-xs text-slate-800 leading-relaxed font-semibold">
+                      I have read, understood, and accept the complete <strong>Legal Acknowledgement</strong>, <strong>Identity Verification</strong>, <strong>Employment Disclaimers</strong>, <strong>Service Delivery Flow</strong>, <strong>Terms & Conditions</strong>, <strong>Privacy Policy</strong>, and <strong>Refund Policy</strong> of Harvard Learning. I certify that all details, identity documents, digital signature, and live video statement submitted are genuine.
+                    </span>
+                  </label>
+                </div>
 
                 {/* Navigation Action Buttons */}
                 <div className="flex items-center justify-between pt-4 border-t border-slate-100 gap-4">

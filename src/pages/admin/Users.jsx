@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import supabase from '../../utils/supabase';
 import UserSubmissions from '../../components/admin/UserSubmissions';
@@ -568,12 +569,12 @@ const Users = ({ user, profile: activeProfile }) => {
 
 
       {/* ── CREATE ADMIN MODAL ── */}
-      {showCreateAdmin && (
+      {showCreateAdmin && createPortal(
         <div
-          className="fixed inset-0 z-[3000] flex items-center justify-center p-4 backdrop-blur-xl animate-fade-in bg-black/60 overflow-y-auto"
+          className="fixed inset-0 z-[99999] flex items-center justify-center p-4 backdrop-blur-xl animate-fade-in bg-black/60 overflow-y-auto"
           onClick={(e) => { if (e.target === e.currentTarget) setShowCreateAdmin(false); }}
         >
-          <div className="relative w-full max-w-md my-4 rounded-2xl overflow-hidden shadow-2xl" style={{ backgroundColor: 'var(--card-bg)', border: '1px solid var(--glass-border)' }}>
+          <div className="relative w-full max-w-md my-auto rounded-2xl overflow-hidden shadow-2xl animate-scale-up" style={{ backgroundColor: 'var(--card-bg)', border: '1px solid var(--glass-border)' }} onClick={(e) => e.stopPropagation()}>
 
             {/* Header with close button always visible */}
             <div className="flex items-center justify-between px-6 py-4 bg-gradient-to-r from-purple-600 to-indigo-600">
@@ -600,7 +601,8 @@ const Users = ({ user, profile: activeProfile }) => {
               <CreateUser user={user} profile={activeProfile} initialRole="admin" />
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
 
@@ -616,12 +618,12 @@ const Users = ({ user, profile: activeProfile }) => {
       )}
 
       {/* ── DOCUMENT VIEWER MODAL ── */}
-      {docViewUrl && (
+      {docViewUrl && createPortal(
         <div
-          className="fixed inset-0 z-[4000] flex items-center justify-center p-4 backdrop-blur-xl animate-fade-in bg-black/80"
+          className="fixed inset-0 z-[99999] flex items-center justify-center p-4 backdrop-blur-xl animate-fade-in bg-black/80"
           onClick={(e) => { if (e.target === e.currentTarget) setDocViewUrl(null); }}
         >
-          <div className="relative w-full max-w-3xl max-h-[90vh] rounded-3xl overflow-hidden shadow-2xl flex flex-col" style={{ backgroundColor: 'var(--card-bg)', border: '1px solid var(--glass-border)' }}>
+          <div className="relative w-full max-w-3xl max-h-[90vh] rounded-3xl overflow-hidden shadow-2xl flex flex-col my-auto animate-scale-up" style={{ backgroundColor: 'var(--card-bg)', border: '1px solid var(--glass-border)' }} onClick={(e) => e.stopPropagation()}>
             {/* Modal header */}
             <div className="flex items-center justify-between px-6 py-4 shrink-0" style={{ borderBottom: '1px solid var(--glass-border)' }}>
               <div className="flex items-center gap-3">
@@ -676,7 +678,8 @@ const Users = ({ user, profile: activeProfile }) => {
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

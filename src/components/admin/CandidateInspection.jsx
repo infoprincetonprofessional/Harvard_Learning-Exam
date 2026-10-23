@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import UserSubmissions from './UserSubmissions';
 import MultiSelectExams from './MultiSelectExams';
 
@@ -73,6 +74,24 @@ function CandidateInspectionAvatar({ candidate, className = "w-full h-full", sho
 const CandidateInspection = ({ candidate, onClose, exams = [], onToggleExam, isSuperAdmin = true }) => {
   if (!candidate) return null;
 
+  // Lock background scrolling when modal is mounted
+  useEffect(() => {
+    const originalOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = originalOverflow;
+    };
+  }, []);
+
+  // Close on Escape key press
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
+
   const artifacts = [
     { label: 'Aadhar Front', url: candidate.aadhaar_front_url, type: 'doc' },
     { label: 'Aadhar Back', url: candidate.aadhaar_back_url, type: 'doc' },
@@ -81,34 +100,42 @@ const CandidateInspection = ({ candidate, onClose, exams = [], onToggleExam, isS
     { label: 'Video Statement', url: candidate.video_url || (candidate.profile_photo_url?.includes('video') ? candidate.profile_photo_url : null), type: 'video' }
   ];
 
-  return (
-    <div className="fixed inset-0 z-[5000] flex items-center justify-center p-4 md:p-6 backdrop-blur-2xl bg-slate-900/50 animate-fade-in font-sans">
-      <div className="relative w-full max-w-4xl bg-white shadow-2xl rounded-[3rem] overflow-hidden flex flex-col max-h-[95vh] scale-in-center border border-slate-200">
+  const modalContent = (
+    <div 
+      className="fixed inset-0 z-[99999] flex items-center justify-center p-3 sm:p-5 md:p-8 backdrop-blur-md bg-slate-950/75 animate-fade-in font-sans"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+    >
+      <div 
+        className="relative w-full max-w-4xl bg-white shadow-2xl rounded-3xl md:rounded-[2.5rem] overflow-hidden flex flex-col max-h-[90vh] border border-slate-200 animate-scale-up my-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
         
         {/* Header Bar */}
-        <div className="px-8 md:px-10 py-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white/70 backdrop-blur-md">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl overflow-hidden border border-slate-200 shadow-sm shrink-0">
+        <div className="px-6 md:px-10 py-4 md:py-5 border-b border-slate-100 flex items-center justify-between shrink-0 bg-white/95 backdrop-blur-md sticky top-0 z-10">
+          <div className="flex items-center gap-3.5 md:gap-4 min-w-0">
+            <div className="w-11 h-11 md:w-12 md:h-12 rounded-2xl overflow-hidden border border-slate-200 shadow-sm shrink-0">
               <CandidateInspectionAvatar candidate={candidate} showBadge={false} />
             </div>
-            <div>
-              <h2 className="text-xl font-black text-slate-900 leading-none tracking-tight">{candidate.full_name}</h2>
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1.5">{candidate.email}</p>
+            <div className="min-w-0">
+              <h2 className="text-lg md:text-xl font-black text-slate-900 leading-none tracking-tight truncate">{candidate.full_name}</h2>
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1.5 truncate">{candidate.email}</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 hover:text-slate-900 hover:bg-slate-200 transition-all hover:rotate-90"
-            title="Close"
+            className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-400 hover:text-slate-900 flex items-center justify-center transition-all hover:rotate-90 shrink-0 shadow-sm"
+            title="Close dossier"
           >
-            <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24">
+            <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </button>
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-8 md:p-10 custom-scrollbar-light">
+        <div className="flex-1 overflow-y-auto p-6 md:p-10 custom-scrollbar-light">
           <div className="space-y-10">
             
             {/* Identification Data Section */}
@@ -243,10 +270,10 @@ const CandidateInspection = ({ candidate, onClose, exams = [], onToggleExam, isS
         </div>
 
         {/* Footer Actions */}
-        <div className="px-8 md:px-10 py-6 border-t border-slate-100 bg-slate-50/70 shrink-0 flex justify-center">
+        <div className="px-6 md:px-10 py-4 md:py-5 border-t border-slate-100 bg-slate-50/95 backdrop-blur-md shrink-0 flex justify-center sticky bottom-0 z-10">
           <button
             onClick={onClose}
-            className="px-12 py-3.5 bg-slate-900 text-white rounded-2xl font-black text-xs uppercase tracking-[0.2em] shadow-xl shadow-slate-900/20 hover:shadow-slate-900/40 hover:-translate-y-0.5 transition-all active:scale-95"
+            className="px-10 md:px-12 py-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-xs uppercase tracking-[0.2em] shadow-xl shadow-slate-900/20 hover:shadow-slate-900/40 hover:-translate-y-0.5 transition-all active:scale-95"
           >
             Terminate Inspection
           </button>
@@ -254,6 +281,8 @@ const CandidateInspection = ({ candidate, onClose, exams = [], onToggleExam, isS
       </div>
     </div>
   );
+
+  return createPortal(modalContent, document.body);
 };
 
 export default CandidateInspection;

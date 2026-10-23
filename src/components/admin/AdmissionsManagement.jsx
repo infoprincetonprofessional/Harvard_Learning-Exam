@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import supabase from '../../utils/supabase';
 import { useToast, useConfirm } from '../common/AlertProvider';
 import MultiSelectExams from './MultiSelectExams';
@@ -813,12 +814,12 @@ export default function AdmissionsManagement({ user, profile }) {
       )}
 
       {/* ── MEDIA INSPECTION MODAL (Video / Image) ── */}
-      {activeMedia && (
+      {activeMedia && createPortal(
         <div 
-          className="fixed inset-0 z-[6000] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fade-in"
+          className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fade-in"
           onClick={(e) => { if (e.target === e.currentTarget) setActiveMedia(null); }}
         >
-          <div className="relative w-full max-w-3xl bg-white rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh] border border-slate-200">
+          <div className="relative w-full max-w-3xl bg-white rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh] border border-slate-200 animate-scale-up" onClick={(e) => e.stopPropagation()}>
             {/* Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
               <h4 className="font-bold text-slate-800 text-sm font-serif">{activeMedia.title}</h4>
@@ -885,16 +886,17 @@ export default function AdmissionsManagement({ user, profile }) {
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ── ACCEPT & CREATE USER MODAL ── */}
-      {acceptModalItem && (
+      {acceptModalItem && createPortal(
         <div 
-          className="fixed inset-0 z-[5500] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md animate-fade-in overflow-y-auto"
+          className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md animate-fade-in overflow-y-auto"
           onClick={(e) => { if (e.target === e.currentTarget) setAcceptModalItem(null); }}
         >
-          <div className="relative w-full max-w-xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-8">
+          <div className="relative w-full max-w-xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-auto animate-scale-up" onClick={(e) => e.stopPropagation()}>
             <div className="bg-[#0f172a] text-white p-6">
               <h3 className="text-xl font-bold font-serif">Accept Admission & Create User</h3>
               <p className="text-xs text-slate-400 mt-1">
@@ -961,16 +963,17 @@ export default function AdmissionsManagement({ user, profile }) {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ── REJECT MODAL ── */}
-      {rejectModalItem && (
+      {rejectModalItem && createPortal(
         <div 
-          className="fixed inset-0 z-[5500] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md animate-fade-in"
+          className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-md animate-fade-in"
           onClick={(e) => { if (e.target === e.currentTarget) setRejectModalItem(null); }}
         >
-          <div className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
+          <div className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden my-auto animate-scale-up" onClick={(e) => e.stopPropagation()}>
             <div className="bg-rose-600 text-white p-6">
               <h3 className="text-xl font-bold font-serif">Reject Application</h3>
               <p className="text-xs text-rose-100 mt-1">
@@ -1008,13 +1011,14 @@ export default function AdmissionsManagement({ user, profile }) {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ── SUCCESS CREATED CREDENTIALS MODAL ── */}
-      {createdCredentials && (
-        <div className="fixed inset-0 z-[7000] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fade-in">
-          <div className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl p-8 border border-slate-200 text-center space-y-6">
+      {createdCredentials && createPortal(
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fade-in" onClick={(e) => { if (e.target === e.currentTarget) setCreatedCredentials(null); }}>
+          <div className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl p-8 border border-slate-200 text-center space-y-6 my-auto animate-scale-up" onClick={(e) => e.stopPropagation()}>
             <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto text-2xl font-bold">
               ✓
             </div>
@@ -1046,7 +1050,8 @@ export default function AdmissionsManagement({ user, profile }) {
               Done & Close
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ── CANDIDATE INSPECTION DOSSIER MODAL ── */}

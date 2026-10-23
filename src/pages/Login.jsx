@@ -8,11 +8,13 @@ const Login = ({ onLoginSuccess }) => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
   const navigate = useNavigate();
   const toast = useToast();
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    setErrorMessage('');
     setLoading(true);
     const emailToAuth = email.trim().toLowerCase();
     const passwordToAuth = password;
@@ -66,7 +68,24 @@ const Login = ({ onLoginSuccess }) => {
         throw new Error('Access restricted. Please contact administrator.');
       }
     } catch (err) {
-      toast(err.message === 'Invalid login credentials' ? 'Invalid credentials. Please verify your email and password.' : err.message, 'error');
+      console.error('Login error:', err);
+      const rawMsg = err?.message || 'Authentication failed';
+      let displayMsg = rawMsg;
+      if (
+        rawMsg.toLowerCase().includes('invalid login credentials') ||
+        rawMsg.toLowerCase().includes('invalid credentials') ||
+        rawMsg.toLowerCase().includes('invalid_grant') ||
+        rawMsg.toLowerCase().includes('password')
+      ) {
+        displayMsg = 'Wrong password or Institutional ID. Please verify your credentials and try again.';
+      } else if (rawMsg.toLowerCase().includes('email not confirmed')) {
+        displayMsg = 'Institutional email not confirmed. Please verify your email inbox.';
+      } else if (rawMsg.toLowerCase().includes('too many requests')) {
+        displayMsg = 'Too many attempts. Account access temporarily locked, please wait a minute.';
+      }
+
+      setErrorMessage(displayMsg);
+      toast(displayMsg, 'error');
     } finally {
       setLoading(false);
     }
@@ -114,6 +133,32 @@ const Login = ({ onLoginSuccess }) => {
         <div className="glass-card-saas p-10 !rounded-[2.5rem] shadow-2xl border-t-4 border-t-[#A51C30]">
           <form onSubmit={handleLogin} className="flex flex-col gap-8">
 
+            {/* Inline Error Alert */}
+            {errorMessage && (
+              <div 
+                className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-200 text-rose-700 text-xs flex items-start gap-3 animate-shake shadow-md"
+                role="alert"
+              >
+                <div className="w-6 h-6 rounded-xl bg-rose-500 text-white flex items-center justify-center shrink-0 mt-0.5 shadow-sm shadow-rose-500/30">
+                  <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+                  </svg>
+                </div>
+                <div className="flex-1">
+                  <p className="font-black text-rose-800 uppercase tracking-widest text-[10px]">Access Denied</p>
+                  <p className="mt-1 font-bold leading-relaxed text-rose-700">{errorMessage}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setErrorMessage('')}
+                  className="text-rose-400 hover:text-rose-800 text-xs font-black p-1 transition-colors"
+                  title="Dismiss alert"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             <div className="space-y-6">
               {/* Email Field */}
               <div className="space-y-2">
@@ -121,15 +166,20 @@ const Login = ({ onLoginSuccess }) => {
                   Institutional ID
                 </label>
                 <div className="relative flex items-center group">
-                  <div className="absolute left-4 text-slate-300 group-focus-within:text-[#A51C30] transition-colors">
+                  <div className={`absolute left-4 transition-colors ${errorMessage ? 'text-rose-400' : 'text-slate-300 group-focus-within:text-[#A51C30]'}`}>
                     <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
                   </div>
                   <input
                     type="email"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (errorMessage) setErrorMessage('');
+                    }}
                     required
-                    className="input-premium w-full !pl-14 text-sm"
+                    className={`input-premium w-full !pl-14 text-sm transition-all ${
+                      errorMessage ? '!border-rose-400 !ring-2 !ring-rose-400/20 bg-rose-50/20' : ''
+                    }`}
                     placeholder="Enter Your Email ID"
                   />
                 </div>
@@ -137,19 +187,31 @@ const Login = ({ onLoginSuccess }) => {
 
               {/* Password Field */}
               <div className="space-y-2">
-                <label className="block text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 ml-1">
-                  Access Key
-                </label>
+                <div className="flex items-center justify-between">
+                  <label className="block text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 ml-1">
+                    Access Key
+                  </label>
+                  {errorMessage && (
+                    <span className="text-[10px] font-bold text-rose-500 uppercase tracking-wider animate-fade-in">
+                      Wrong Password
+                    </span>
+                  )}
+                </div>
                 <div className="relative flex items-center group">
-                  <div className="absolute left-4 text-slate-300 group-focus-within:text-[#A51C30] transition-colors">
+                  <div className={`absolute left-4 transition-colors ${errorMessage ? 'text-rose-500' : 'text-slate-300 group-focus-within:text-[#A51C30]'}`}>
                     <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" /></svg>
                   </div>
                   <input
                     type={showPassword ? "text" : "password"}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (errorMessage) setErrorMessage('');
+                    }}
                     required
-                    className="input-premium w-full !pl-14 pr-12 text-sm"
+                    className={`input-premium w-full !pl-14 pr-12 text-sm transition-all ${
+                      errorMessage ? '!border-rose-500 !ring-2 !ring-rose-400/30 bg-rose-50/20' : ''
+                    }`}
                     placeholder="••••••••"
                   />
                   <button
