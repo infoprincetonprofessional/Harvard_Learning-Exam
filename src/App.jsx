@@ -90,6 +90,13 @@ function App() {
           }
         }
 
+        if (!sessionStorage.getItem('hl_portal_entry_time')) {
+          sessionStorage.setItem('hl_portal_entry_time', Date.now().toString());
+        }
+        if (!localStorage.getItem('hl_portal_login_time')) {
+          localStorage.setItem('hl_portal_login_time', Date.now().toString());
+        }
+
         setUser(user);
         setProfile(profile);
       }
@@ -178,6 +185,8 @@ function App() {
   };
 
   const handleLogout = async () => {
+    sessionStorage.removeItem('hl_portal_entry_time');
+    localStorage.removeItem('hl_portal_login_time');
     await supabase.auth.signOut();
     setUser(null);
     setProfile(null);
@@ -185,6 +194,7 @@ function App() {
   };
 
   const [submitSignal, setSubmitSignal] = useState(0);
+  const [exitSignal, setExitSignal] = useState(0);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', 'light');
@@ -212,7 +222,7 @@ function App() {
           isExamActive={!!activeExam}
           onLogout={handleLogout}
           onSubmitExam={() => setSubmitSignal(prev => prev + 1)}
-          onExitExam={() => setActiveExam(null)}
+          onExitExam={() => setExitSignal(prev => prev + 1)}
         />
       )}
       <main className={isLoginRoute ? 'p-0 max-w-none' : ''}>
@@ -236,7 +246,14 @@ function App() {
             !user ? <Navigate to="/login" /> :
             profile?.role === 'candidate' ? (
               activeExam ? (
-                <ExamPortal exam={activeExam} onFinish={() => setActiveExam(null)} submitSignal={submitSignal} />
+                <ExamPortal 
+                  exam={activeExam} 
+                  onFinish={() => setActiveExam(null)} 
+                  submitSignal={submitSignal}
+                  exitSignal={exitSignal}
+                  user={user}
+                  profile={profile}
+                />
               ) : (
                 <CandidateDashboard exams={exams} onStartExam={setActiveExam} profile={profile} user={user} />
               )

@@ -124,8 +124,48 @@ export default function AdmissionsManagement({ user, profile }) {
   const [rejectRemarks, setRejectRemarks] = useState('');
   const [isSubmittingReject, setIsSubmittingReject] = useState(false);
 
-  // Success Created Credentials Modal
+  // Success Created Credentials Modal & Copy State
   const [createdCredentials, setCreatedCredentials] = useState(null);
+  const [copiedField, setCopiedField] = useState(null);
+
+  const handleCopyCredentials = (field = 'all') => {
+    if (!createdCredentials) return;
+
+    if (field === 'email') {
+      navigator.clipboard?.writeText(createdCredentials.email);
+      setCopiedField('email');
+      toast('Login email copied!', 'success');
+      setTimeout(() => setCopiedField(null), 2000);
+      return;
+    }
+
+    if (field === 'password') {
+      navigator.clipboard?.writeText(createdCredentials.password);
+      setCopiedField('password');
+      toast('Password copied!', 'success');
+      setTimeout(() => setCopiedField(null), 2000);
+      return;
+    }
+
+    const examList = (createdCredentials.allottedExams && createdCredentials.allottedExams.length > 0)
+      ? createdCredentials.allottedExams.join(', ')
+      : 'General Curriculum (No specific exam restricted)';
+
+    const fullDetails = `🎓 HARVARD LEARNING — CANDIDATE LOGIN CREDENTIALS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+• Candidate Name : ${createdCredentials.name}
+• Login Email    : ${createdCredentials.email}
+• Password       : ${createdCredentials.password}
+• Portal Link    : https://www.harvardlearning.in/login
+• Allotted Exams : ${examList}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Instructions: Please log in using the credentials above and complete your examination session.`;
+
+    navigator.clipboard?.writeText(fullDetails);
+    setCopiedField('all');
+    toast('All candidate details copied to clipboard!', 'success');
+    setTimeout(() => setCopiedField(null), 2500);
+  };
 
   useEffect(() => {
     fetchAdmissions();
@@ -263,7 +303,7 @@ export default function AdmissionsManagement({ user, profile }) {
   const handleOpenAcceptModal = (item) => {
     setAcceptModalItem(item);
     generateRandomPassword();
-    setAllottedExamIds([]);
+    setAllottedExamIds(item.allotted_exam_ids || []);
     fetchExams();
   };
 
@@ -275,6 +315,7 @@ export default function AdmissionsManagement({ user, profile }) {
     const emailToCreate = acceptModalItem.email.trim().toLowerCase();
     const nameToCreate = acceptModalItem.full_name.trim();
     const passwordToCreate = candidatePassword.trim();
+    const cleanAllottedExams = Array.isArray(allottedExamIds) ? allottedExamIds.filter(Boolean) : [];
 
     if (!passwordToCreate) {
       toast('Please enter or generate a password.', 'warning');
@@ -290,13 +331,13 @@ export default function AdmissionsManagement({ user, profile }) {
         user_password: passwordToCreate,
         user_name: nameToCreate,
         user_role: 'candidate',
-        allotted_exams: allottedExamIds
+        allotted_exams: cleanAllottedExams
       });
 
       if (createError) {
-        // If user already exists in auth, proceed to update profile
+        // If user already exists in auth, proceed to update profile & sync password + exams
         if (createError.message?.toLowerCase().includes('already exists')) {
-          console.log('User already exists in auth, updating profile details directly');
+          console.log('User already exists in auth, updating credentials & profile details directly');
         } else {
           throw new Error(createError.message || "Failed to create candidate account.");
         }
@@ -321,7 +362,7 @@ export default function AdmissionsManagement({ user, profile }) {
         video_url: acceptModalItem.video_url || null,
         signature_url: acceptModalItem.signature_url || null,
         ip_address: acceptModalItem.ip_address || null,
-        allotted_exam_ids: allottedExamIds,
+        allotted_exam_ids: cleanAllottedExams,
         profile_completed: true,
         disclaimer_accepted: true
       };
@@ -338,27 +379,27 @@ export default function AdmissionsManagement({ user, profile }) {
         console.warn('Profile update notice:', profileUpdateError.message);
       }
 
-      // If exam assignments are selected and need RPC fallback
-      if (allottedExamIds && allottedExamIds.length > 0) {
-        try {
-          let targetId = newUserId;
-          if (!targetId) {
-            const { data: p } = await supabase.from('profiles').select('id').eq('email', emailToCreate).maybeSingle();
-            if (p) targetId = p.id;
-          }
-          if (targetId) {
-            await supabase.rpc('admin_update_candidate', {
-              target_user_id: targetId,
-              new_email: emailToCreate,
-              new_allotted_exam_ids: allottedExamIds
-            });
-          }
-        } catch (e) {
-          console.warn('Exam allocation sync notice:', e);
+      // 4. Update / Sync candidate via admin_update_candidate RPC (updates password & exam allotment)
+      try {
+        let targetId = newUserId;
+        if (!targetId) {
+          const { data: p } = await supabase.from('profiles').select('id').eq('email', emailToCreate).maybeSingle();
+          if (p) targetId = p.id;
         }
+        if (targetId) {
+          await supabase.rpc('admin_update_candidate', {
+            target_user_id: targetId,
+            new_email: emailToCreate,
+            new_password: passwordToCreate,
+            new_name: nameToCreate,
+            new_allotted_exam_ids: cleanAllottedExams
+          });
+        }
+      } catch (e) {
+        console.warn('Candidate update sync notice:', e);
       }
 
-      // 4. Update status in Supabase admissions table
+      // 5. Update status in Supabase admissions table
       if (acceptModalItem.id && !acceptModalItem.id.startsWith('HL-ADM-')) {
         await supabase
           .from('admissions')
@@ -366,39 +407,48 @@ export default function AdmissionsManagement({ user, profile }) {
           .eq('id', acceptModalItem.id);
       }
 
-      // 5. Update localStorage fallback if present
+      // 6. Update localStorage fallback if present
       const localData = JSON.parse(localStorage.getItem('harvard_admissions') || '[]');
       let updatedLocal;
+      const updatedItemData = {
+        ...acceptModalItem,
+        status: 'approved',
+        remarks: 'Accepted & Candidate Account Created',
+        allotted_exam_ids: cleanAllottedExams
+      };
+
       const existsInLocal = localData.some(a => 
         (a.id === acceptModalItem.id || (a.email && a.email.toLowerCase() === acceptModalItem.email?.toLowerCase()))
       );
       if (existsInLocal) {
         updatedLocal = localData.map(a => 
           (a.id === acceptModalItem.id || (a.email && a.email.toLowerCase() === acceptModalItem.email?.toLowerCase()))
-            ? { ...a, status: 'approved', remarks: 'Accepted & Candidate Account Created' }
+            ? { ...a, ...updatedItemData }
             : a
         );
       } else {
-        updatedLocal = [
-          { ...acceptModalItem, status: 'approved', remarks: 'Accepted & Candidate Account Created' },
-          ...localData
-        ];
+        updatedLocal = [updatedItemData, ...localData];
       }
       localStorage.setItem('harvard_admissions', JSON.stringify(updatedLocal));
 
-      // 6. Update UI local state
+      // 7. Update UI local state
       setAdmissions(prev => prev.map(a => 
         (a.id === acceptModalItem.id || (a.email && a.email.toLowerCase() === acceptModalItem.email?.toLowerCase()))
-          ? { ...a, status: 'approved' }
+          ? { ...a, status: 'approved', allotted_exam_ids: cleanAllottedExams }
           : a
       ));
+
+      // Prepare assigned exam titles for display & clipboard copy
+      const selectedExamObjects = exams.filter(e => cleanAllottedExams.includes(e.id));
+      const examTitles = selectedExamObjects.map(e => e.title);
 
       toast(`Successfully accepted admission & created candidate user!`, 'success');
       setCreatedCredentials({
         name: nameToCreate,
         email: emailToCreate,
         password: passwordToCreate,
-        course: acceptModalItem.course_name
+        course: acceptModalItem.course_name,
+        allottedExams: examTitles
       });
       setAcceptModalItem(null);
       setStatusFilter('all');
@@ -940,7 +990,6 @@ export default function AdmissionsManagement({ user, profile }) {
                 <MultiSelectExams 
                   exams={exams} 
                   selectedIds={allottedExamIds} 
-                  onToggle={(id) => setAllottedExamIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id])}
                   onChange={setAllottedExamIds} 
                 />
               </div>
@@ -1018,8 +1067,8 @@ export default function AdmissionsManagement({ user, profile }) {
       {/* ── SUCCESS CREATED CREDENTIALS MODAL ── */}
       {createdCredentials && createPortal(
         <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-fade-in" onClick={(e) => { if (e.target === e.currentTarget) setCreatedCredentials(null); }}>
-          <div className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl p-8 border border-slate-200 text-center space-y-6 my-auto animate-scale-up" onClick={(e) => e.stopPropagation()}>
-            <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto text-2xl font-bold">
+          <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl p-8 border border-slate-200 text-center space-y-6 my-auto animate-scale-up" onClick={(e) => e.stopPropagation()}>
+            <div className="w-16 h-16 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto text-2xl font-bold shadow-md">
               ✓
             </div>
 
@@ -1028,27 +1077,92 @@ export default function AdmissionsManagement({ user, profile }) {
               <p className="text-xs text-slate-500 mt-1">The candidate profile is active and ready for login.</p>
             </div>
 
-            <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 text-left space-y-2 text-xs">
+            <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200 text-left space-y-3 text-xs">
               <div>
                 <span className="text-slate-400 font-bold block text-[10px] uppercase tracking-wider">Candidate Name</span>
                 <span className="font-bold text-slate-800 text-sm">{createdCredentials.name}</span>
               </div>
+
               <div>
                 <span className="text-slate-400 font-bold block text-[10px] uppercase tracking-wider">Login Email</span>
-                <span className="font-mono font-bold text-indigo-600">{createdCredentials.email}</span>
+                <div className="flex items-center justify-between gap-2 mt-0.5">
+                  <span className="font-mono font-bold text-indigo-600 text-sm select-all">{createdCredentials.email}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyCredentials('email')}
+                    className="px-2.5 py-1 bg-white hover:bg-indigo-50 border border-slate-200 text-indigo-600 rounded-lg text-[10px] font-bold transition-all shadow-sm flex items-center gap-1 active:scale-95"
+                    title="Copy Email"
+                  >
+                    {copiedField === 'email' ? '✓ Copied' : '📋 Copy'}
+                  </button>
+                </div>
               </div>
+
               <div>
                 <span className="text-slate-400 font-bold block text-[10px] uppercase tracking-wider">Generated Password</span>
-                <span className="font-mono font-bold text-emerald-700 text-sm">{createdCredentials.password}</span>
+                <div className="flex items-center justify-between gap-2 mt-0.5">
+                  <span className="font-mono font-bold text-emerald-700 text-sm select-all">{createdCredentials.password}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyCredentials('password')}
+                    className="px-2.5 py-1 bg-white hover:bg-emerald-50 border border-slate-200 text-emerald-700 rounded-lg text-[10px] font-bold transition-all shadow-sm flex items-center gap-1 active:scale-95"
+                    title="Copy Password"
+                  >
+                    {copiedField === 'password' ? '✓ Copied' : '📋 Copy'}
+                  </button>
+                </div>
+              </div>
+
+              {createdCredentials.allottedExams && createdCredentials.allottedExams.length > 0 && (
+                <div>
+                  <span className="text-slate-400 font-bold block text-[10px] uppercase tracking-wider mb-1.5">
+                    Allotted Examination{createdCredentials.allottedExams.length > 1 ? 's' : ''} ({createdCredentials.allottedExams.length})
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {createdCredentials.allottedExams.map((title, idx) => (
+                      <span key={idx} className="bg-slate-900 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg">
+                        {title}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <span className="text-slate-400 font-bold block text-[10px] uppercase tracking-wider">Portal Login URL</span>
+                <span className="font-mono text-slate-500 text-[11px] block mt-0.5">https://www.harvardlearning.in/login</span>
               </div>
             </div>
 
-            <button
-              onClick={() => setCreatedCredentials(null)}
-              className="w-full py-3 bg-[#0f172a] hover:bg-[#1e293b] text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-lg transition-all"
-            >
-              Done & Close
-            </button>
+            {/* Quick Actions */}
+            <div className="space-y-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => handleCopyCredentials('all')}
+                className={`w-full py-3.5 px-6 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all shadow-lg active:scale-95 ${
+                  copiedField === 'all'
+                    ? 'bg-emerald-600 text-white shadow-emerald-500/30'
+                    : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/25'
+                }`}
+              >
+                <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                  {copiedField === 'all' ? (
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  ) : (
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" />
+                  )}
+                </svg>
+                {copiedField === 'all' ? '✓ Copied All Details to Clipboard!' : '📋 Copy All Details'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setCreatedCredentials(null)}
+                className="w-full py-3 bg-[#0f172a] hover:bg-[#1e293b] text-white font-black text-xs uppercase tracking-wider rounded-2xl shadow-md transition-all active:scale-95"
+              >
+                Done & Close
+              </button>
+            </div>
           </div>
         </div>,
         document.body

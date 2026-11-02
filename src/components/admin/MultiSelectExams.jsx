@@ -17,14 +17,13 @@ const MultiSelectExams = ({ exams = [], selectedIds = [], onToggle, onChange, la
 
   const handleToggle = (examId) => {
     if (readOnly) return;
-    if (onToggle) {
-      onToggle(examId);
-    }
+    const next = selectedIds.includes(examId)
+      ? selectedIds.filter(id => id !== examId)
+      : [...selectedIds, examId];
     if (onChange) {
-      const next = selectedIds.includes(examId)
-        ? selectedIds.filter(id => id !== examId)
-        : [...selectedIds, examId];
       onChange(next);
+    } else if (onToggle) {
+      onToggle(examId);
     }
   };
 
@@ -33,8 +32,7 @@ const MultiSelectExams = ({ exams = [], selectedIds = [], onToggle, onChange, la
     const allIds = exams.map(e => e.id);
     if (onChange) {
       onChange(allIds);
-    }
-    if (onToggle) {
+    } else if (onToggle) {
       allIds.forEach(id => {
         if (!selectedIds.includes(id)) onToggle(id);
       });
@@ -45,8 +43,7 @@ const MultiSelectExams = ({ exams = [], selectedIds = [], onToggle, onChange, la
     if (readOnly) return;
     if (onChange) {
       onChange([]);
-    }
-    if (onToggle) {
+    } else if (onToggle) {
       selectedIds.forEach(id => onToggle(id));
     }
   };

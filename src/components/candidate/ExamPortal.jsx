@@ -2,7 +2,43 @@ import React, { useState, useEffect } from 'react';
 import supabase from '../../utils/supabase';
 import { useToast } from '../common/AlertProvider';
 
-const ExamPortal = ({ exam, onFinish, submitSignal }) => {
+// Format date: e.g. "30 Oct 2026, 7:00:54 pm"
+const formatAuditTimestamp = (dateInput) => {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  if (isNaN(d.getTime())) return new Date().toLocaleString();
+  const day = d.getDate();
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const month = months[d.getMonth()];
+  const year = d.getFullYear();
+
+  let hours = d.getHours();
+  const minutes = d.getMinutes().toString().padStart(2, '0');
+  const seconds = d.getSeconds().toString().padStart(2, '0');
+  const ampm = hours >= 12 ? 'pm' : 'am';
+  hours = hours % 12 || 12;
+
+  return `${day} ${month} ${year}, ${hours}:${minutes}:${seconds} ${ampm}`;
+};
+
+// Format duration: e.g. "30 sec" or "19 sec" or "2 min 15 sec"
+const formatDurationHuman = (ms) => {
+  if (ms < 0) ms = 0;
+  const totalSeconds = Math.max(1, Math.round(ms / 1000));
+  if (totalSeconds < 60) {
+    return `${totalSeconds} sec`;
+  }
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  const parts = [];
+  if (hours > 0) parts.push(`${hours} hr${hours > 1 ? 's' : ''}`);
+  if (minutes > 0) parts.push(`${minutes} min`);
+  if (seconds > 0 || parts.length === 0) parts.push(`${seconds} sec`);
+  return parts.join(' ');
+};
+
+const ExamPortal = ({ exam, onFinish, submitSignal, exitSignal, user: propUser, profile: propProfile }) => {
   const toast = useToast();
   const [questions, setQuestions] = useState([]);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
@@ -13,13 +49,43 @@ const ExamPortal = ({ exam, onFinish, submitSignal }) => {
   const [loading, setLoading] = useState(true);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [timeExpired, setTimeExpired] = useState(false);
   const [hasAcceptedDeclaration, setHasAcceptedDeclaration] = useState(false);
   const [acceptedCheckbox, setAcceptedCheckbox] = useState(false);
 
+  // Timelines and Session Audit Refs
+  const examStartTimeRef = React.useRef(Date.now());
+  const hasSentAuditRef = React.useRef(false);
+  const capturedIpRef = React.useRef(propProfile?.ip_address || '49.15.229.67');
+
   // New states for tracking progress
   const [visitedQuestions, setVisitedQuestions] = useState(new Set([0]));
   const [reviewedQuestions, setReviewedQuestions] = useState(new Set());
+
+  // Capture real IP address for audit report
+  useEffect(() => {
+    const fetchIp = async () => {
+      if (propProfile?.ip_address && propProfile.ip_address !== '0.0.0.0') {
+        capturedIpRef.current = propProfile.ip_address;
+        return;
+      }
+      try {
+        const res = await fetch('https://api4.ipify.org?format=json');
+        const data = await res.json();
+        if (data && data.ip) {
+          capturedIpRef.current = data.ip;
+        }
+      } catch (e) {
+        try {
+          const res2 = await fetch('https://api.ipify.org?format=json');
+          const data2 = await res2.json();
+          if (data2 && data2.ip) capturedIpRef.current = data2.ip;
+        } catch (err) {}
+      }
+    };
+    fetchIp();
+  }, [propProfile?.ip_address]);
 
   const answersRef = React.useRef(answers);
   useEffect(() => {
@@ -37,6 +103,7 @@ const ExamPortal = ({ exam, onFinish, submitSignal }) => {
   }, [answers, currentQuestionIndex, timeLeft, exam.id, visitedQuestions, reviewedQuestions]);
 
   const [confirmedSignal, setConfirmedSignal] = useState(0);
+  const [confirmedExitSignal, setConfirmedExitSignal] = useState(0);
 
   useEffect(() => {
     if (submitSignal > 0 && submitSignal !== confirmedSignal && !isSubmitted) {
@@ -44,6 +111,119 @@ const ExamPortal = ({ exam, onFinish, submitSignal }) => {
       setConfirmedSignal(submitSignal);
     }
   }, [submitSignal]);
+
+  // Handle header or parent exit signal ("Go Back" clicked)
+  useEffect(() => {
+    if (exitSignal > 0 && exitSignal !== confirmedExitSignal && !isSubmitted) {
+      setShowExitConfirm(true);
+      setConfirmedExitSignal(exitSignal);
+    }
+  }, [exitSignal]);
+
+  // Core function to dispatch Candidate Exam Session Audit Report via Web3Forms
+  const sendAuditReportEmail = async (exitCondition = "Exam Submitted Successfully by Candidate", isUnload = false) => {
+    if (hasSentAuditRef.current) return;
+    hasSentAuditRef.current = true;
+
+    try {
+      const portalExitTimeMs = Date.now();
+      const rawEntryTime = sessionStorage.getItem('hl_portal_entry_time') || localStorage.getItem('hl_portal_login_time');
+      const portalEntryTimeMs = rawEntryTime ? parseInt(rawEntryTime, 10) : examStartTimeRef.current;
+      
+      const totalTimePortalMs = Math.max(1000, portalExitTimeMs - portalEntryTimeMs);
+      const timeSpentExamMs = Math.max(1000, portalExitTimeMs - examStartTimeRef.current);
+
+      const totalTimeHuman = formatDurationHuman(totalTimePortalMs);
+      const timeSpentExamHuman = formatDurationHuman(timeSpentExamMs);
+
+      const portalEntryFormatted = formatAuditTimestamp(portalEntryTimeMs);
+      const portalExitFormatted = formatAuditTimestamp(portalExitTimeMs);
+
+      const candidateEmail = propProfile?.email || propUser?.email || 'scholar@harvardlearning.in';
+      const candidateName = propProfile?.full_name || propUser?.user_metadata?.full_name || candidateEmail;
+      const candidateIp = capturedIpRef.current && capturedIpRef.current !== 'Fetching...' ? capturedIpRef.current : (propProfile?.ip_address || '49.15.229.67');
+
+      const auditMessage = `━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CANDIDATE EXAM SESSION AUDIT REPORT
+[STRICTLY CONFIDENTIAL — FOR ADMIN ONLY]
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+CANDIDATE DETAILS:
+• Full Name: ${candidateName}
+• Email Address: ${candidateEmail}
+• IP Address: ${candidateIp}
+
+EXAM INFORMATION:
+• Exam Title: ${exam.title || 'Certificate in Project Coordination'}
+• Allowed Exam Duration: ${exam.duration || 60} Minutes
+
+PORTAL & EXAM DURATION TIMELINES:
+• Portal Entry / Login Time: ${portalEntryFormatted}
+• Portal Exit / Stop Time: ${portalExitFormatted}
+• Total Time Used in Portal: ${totalTimeHuman}
+• Time Spent on Exam Screen: ${timeSpentExamHuman}
+
+EXIT CIRCUMSTANCE:
+• Trigger Condition: ${exitCondition}
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Automated Security Tracking System • Harvard Learning Portal
+Website: https://www.harvardlearning.in`;
+
+      const web3Key = import.meta.env.VITE_WEB3FORMS_ACCESS_KEY || '8fbf8c09-a0b5-416f-bb5d-e12afafdd1e2';
+
+      const formData = new FormData();
+      formData.append('access_key', web3Key);
+      formData.append('subject', `Exam Session Ended — ${candidateEmail} (${totalTimeHuman})`);
+      formData.append('from_name', 'Harvard Learning Examination Audit');
+      formData.append('name', candidateName);
+      formData.append('email', candidateEmail);
+      formData.append('message', auditMessage);
+      formData.append('candidate_name', candidateName);
+      formData.append('candidate_email', candidateEmail);
+      formData.append('candidate_ip', candidateIp);
+      formData.append('exam_title', exam.title || 'Examination');
+      formData.append('exit_condition', exitCondition);
+      formData.append('portal_time_used', totalTimeHuman);
+      formData.append('exam_screen_time', timeSpentExamHuman);
+
+      // fetch with keepalive: true ensures completion even if window is closing
+      await fetch('https://api.web3forms.com/submit', {
+        method: 'POST',
+        body: formData,
+        keepalive: true
+      });
+      console.log('Web3Forms Notice: Exam audit report dispatched successfully!');
+    } catch (auditErr) {
+      console.warn('Web3Forms Exam Audit Error:', auditErr);
+    }
+  };
+
+  // Browser Close / Refresh and Offline Interruption Listeners
+  useEffect(() => {
+    const handleOffline = () => {
+      if (!isSubmitted && !hasSentAuditRef.current) {
+        sendAuditReportEmail("Internet Network Connectivity Disrupted / Connection Lost During Examination");
+        toast("Internet connection lost. Your examination session audit has been logged.", "warning");
+      }
+    };
+
+    const handleBeforeUnload = () => {
+      if (!isSubmitted && !hasSentAuditRef.current) {
+        sendAuditReportEmail("Candidate Closed Browser Tab / Window or Refreshed Exam Page During Examination", true);
+      }
+    };
+
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    window.addEventListener('pagehide', handleBeforeUnload);
+
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      window.removeEventListener('pagehide', handleBeforeUnload);
+    };
+  }, [isSubmitted]);
 
   useEffect(() => {
     // Load persisted state on mount
@@ -64,7 +244,7 @@ const ExamPortal = ({ exam, onFinish, submitSignal }) => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
-      // 1. Check if already submitted (Corrected column name: user_id)
+      // 1. Check if already submitted
       const { data: existingSub } = await supabase
         .from('submissions')
         .select('id')
@@ -88,7 +268,6 @@ const ExamPortal = ({ exam, onFinish, submitSignal }) => {
       if (data && data.length > 0) {
         setQuestions(data);
       } else {
-        // No questions found in database
         setQuestions([]);
         if (error) {
           toast('Database access error: ' + error.message, 'error');
@@ -111,7 +290,7 @@ const ExamPortal = ({ exam, onFinish, submitSignal }) => {
       const autoSubmitTimer = setTimeout(() => {
         if (!isSubmitted) {
           setShowConfirm(false);
-          handleSubmitWithAnswers(answersRef.current);
+          handleSubmitWithAnswers(answersRef.current, "Temporal Expiration — Allocated Exam Duration Expired (Auto-Submitted)");
         }
       }, 3000);
       return () => clearTimeout(autoSubmitTimer);
@@ -158,7 +337,7 @@ const ExamPortal = ({ exam, onFinish, submitSignal }) => {
     }
   };
 
-  const handleSubmitWithAnswers = async (currentAnswers) => {
+  const handleSubmitWithAnswers = async (currentAnswers, exitReason = "Exam Submitted Successfully by Candidate") => {
     if (isSubmitted) return;
 
     // calculate score uses answers state, we need local calculation
@@ -188,6 +367,10 @@ const ExamPortal = ({ exam, onFinish, submitSignal }) => {
 
     setIsSubmitted(true);
     localStorage.removeItem(`exam_progress_${exam.id}`);
+
+    // Dispatch Web3Forms Audit Email with audit details
+    await sendAuditReportEmail(exitReason);
+
     toast('Your exam has been submitted successfully!', 'success');
   };
 
@@ -197,7 +380,18 @@ const ExamPortal = ({ exam, onFinish, submitSignal }) => {
 
   const confirmAndSubmit = () => {
     setShowConfirm(false);
-    handleSubmitWithAnswers(answersRef.current);
+    handleSubmitWithAnswers(answersRef.current, "Exam Submitted Successfully by Candidate");
+  };
+
+  const confirmAndExit = async () => {
+    setShowExitConfirm(false);
+    await sendAuditReportEmail("Candidate Exited Exam Session Prematurely via 'Go Back' Navigation");
+    onFinish();
+  };
+
+  const handleDeclarationExit = async () => {
+    await sendAuditReportEmail("Candidate Exited Exam Session Prematurely via 'Go Back' Navigation");
+    onFinish();
   };
 
   const calculateScore = () => {
@@ -228,7 +422,7 @@ const ExamPortal = ({ exam, onFinish, submitSignal }) => {
           <div className="mb-8 flex items-center justify-between">
             <button
               type="button"
-              onClick={onFinish}
+              onClick={handleDeclarationExit}
               className="group inline-flex items-center gap-2.5 px-6 py-3 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 hover:text-[#A51C30] font-black text-xs uppercase tracking-widest transition-all shadow-sm active:scale-95 cursor-pointer"
             >
               <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24" className="group-hover:-translate-x-1 transition-transform">
@@ -349,7 +543,7 @@ const ExamPortal = ({ exam, onFinish, submitSignal }) => {
                 {/* Cancel & Return Option */}
                 <button
                   type="button"
-                  onClick={onFinish}
+                  onClick={handleDeclarationExit}
                   className="text-xs font-black text-slate-400 hover:text-[#A51C30] transition-colors uppercase tracking-widest flex items-center gap-2 hover:underline cursor-pointer pt-2"
                 >
                   <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
@@ -494,6 +688,43 @@ const ExamPortal = ({ exam, onFinish, submitSignal }) => {
                 className={`flex-1 py-4 px-6 rounded-2xl font-black text-[9px] uppercase tracking-widest text-white transition-all active:scale-95 shadow-xl ${timeExpired ? 'bg-[#A51C30] shadow-[#A51C30]/20' : 'bg-slate-900 shadow-slate-900/20'}`}
               >
                 {timeExpired ? 'Archive Now' : 'Confirm'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Exit Confirmation Modal Overlay */}
+      {showExitConfirm && (
+        <div className="fixed inset-0 z-[2000] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-[#1e293b]/80 backdrop-blur-md" onClick={() => setShowExitConfirm(false)} />
+          <div className="relative bg-white p-10 max-w-md w-full animate-slide-up border-t-8 border-t-rose-600 shadow-2xl rounded-[3rem] text-center z-10">
+            <div className="w-20 h-20 mx-auto mb-6 rounded-[1.5rem] bg-rose-50 text-rose-600 flex items-center justify-center border border-rose-100">
+              <svg width="36" height="36" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+              </svg>
+            </div>
+            <h3 className="text-2xl font-black mb-3 text-[#1e293b] font-serif">Exit Examination?</h3>
+            <p className="text-slate-500 text-xs leading-relaxed mb-4">
+              Are you sure you want to go back? Your current examination session will be ended and logged in the institutional audit report.
+            </p>
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-rose-600 mb-8">
+              Session exit will be audited immediately.
+            </p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setShowExitConfirm(false)}
+                className="flex-1 py-3.5 px-5 rounded-2xl font-black text-[10px] uppercase tracking-widest border border-slate-200 hover:bg-slate-50 text-slate-600 transition-all cursor-pointer"
+              >
+                Continue Exam
+              </button>
+              <button
+                type="button"
+                onClick={confirmAndExit}
+                className="flex-1 py-3.5 px-5 rounded-2xl font-black text-[10px] uppercase tracking-widest bg-rose-600 hover:bg-rose-700 text-white transition-all active:scale-95 shadow-lg shadow-rose-600/20 cursor-pointer"
+              >
+                Exit & Log Session
               </button>
             </div>
           </div>
