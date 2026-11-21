@@ -38,10 +38,10 @@ const Header = ({ isAdmin, isCandidate, onLogout, isExamActive, onSubmitExam, on
                   Admissions
                 </Link>
                 <Link to="/admin/users" className={navLinkClass('/admin/users')}>
-                  Scholars
+                  User
                 </Link>
                 <Link to="/admin" className={navLinkClass('/admin')}>
-                  Curriculum
+                  Exams
                 </Link>
                 <Link to="/admin/service-delivery" className={navLinkClass('/admin/service-delivery')}>
                   Service Delivery

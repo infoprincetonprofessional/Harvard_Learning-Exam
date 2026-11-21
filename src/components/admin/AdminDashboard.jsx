@@ -11,6 +11,17 @@ const AdminDashboard = ({ user, profile, exams, addExam, deleteExam, onRefresh, 
   const [newDuration, setNewDuration] = useState('');
   const [selectedExam, setSelectedExam] = useState(null);
 
+  // Smartly sort exams so newly added ones appear at the top
+  const sortedExams = React.useMemo(() => {
+    if (!Array.isArray(exams)) return [];
+    return [...exams].sort((a, b) => {
+      if (a.created_at && b.created_at) {
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      }
+      return 0;
+    });
+  }, [exams]);
+
   const handleSubmitExam = async (e) => {
     e.preventDefault();
     if (!newTitle || !newDuration) return;
@@ -62,7 +73,7 @@ const AdminDashboard = ({ user, profile, exams, addExam, deleteExam, onRefresh, 
               onClick={() => setActiveTab('exams')}
               className={`relative px-8 py-4 rounded-[1.5rem] font-black text-xs uppercase tracking-[0.2em] transition-all duration-500 font-serif ${activeTab === 'exams' ? 'bg-[#A51C30] text-white shadow-2xl shadow-[#A51C30]/20' : 'text-slate-400 hover:text-slate-600'}`}
             >
-              Curriculum
+              Exams
             </button>
             <button
               onClick={() => setActiveTab('candidates')}
@@ -100,7 +111,7 @@ const AdminDashboard = ({ user, profile, exams, addExam, deleteExam, onRefresh, 
                   <h3 className="text-3xl font-black tracking-tight text-[#1e293b] font-serif mb-2">
                     Initialize Assessment
                   </h3>
-                  <p className="text-slate-400 text-sm font-medium">Deploy new intellectual evaluations to the curriculum registry.</p>
+                  <p className="text-slate-400 text-sm font-medium">Deploy new examinations to the exams registry.</p>
                 </div>
 
                 <form onSubmit={handleSubmitExam} className="grid grid-cols-1 md:grid-cols-12 gap-8 items-end relative z-10">
@@ -137,20 +148,20 @@ const AdminDashboard = ({ user, profile, exams, addExam, deleteExam, onRefresh, 
               {/* Grid Module */}
               <div className="exam-list">
                 <div className="mb-10 pb-6 border-b border-slate-200">
-                  <h3 className="text-3xl font-black tracking-tight text-[#1e293b] font-serif">Curriculum Registry</h3>
+                  <h3 className="text-3xl font-black tracking-tight text-[#1e293b] font-serif">Exams Registry</h3>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-                  {exams.length === 0 ? (
+                  {sortedExams.length === 0 ? (
                     <div className="col-span-full py-24 flex flex-col items-center justify-center bg-white rounded-[3rem] border-2 border-dashed border-slate-100">
                       <div className="w-20 h-20 rounded-full bg-slate-50 flex items-center justify-center text-slate-200 mb-6">
                         <svg width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18c-2.305 0-4.408.867-6 2.292m0-14.25v14.25" /></svg>
                       </div>
-                      <p className="text-slate-400 font-serif text-xl">The registry is currently vacant.</p>
+                      <p className="text-slate-400 font-serif text-xl">The exams registry is currently vacant.</p>
                       <p className="text-slate-300 font-black text-[9px] uppercase tracking-[0.4em] mt-2">Initialize an evaluation above to begin.</p>
                     </div>
                   ) : (
-                    exams.map((exam, i) => (
+                    sortedExams.map((exam, i) => (
                       <div key={exam.id} className="group relative bg-white p-8 rounded-[2.5rem] shadow-xl border border-slate-50 hover:border-[#A51C30]/20 hover:shadow-2xl transition-all duration-700 h-full flex flex-col overflow-hidden" style={{ animationDelay: `${i * 100}ms` }}>
                         {/* Decorative Corner */}
                         <div className="absolute top-0 right-0 w-24 h-24 bg-gradient-to-bl from-[#A51C30]/5 to-transparent rounded-bl-[5rem] group-hover:from-[#C49619]/10 transition-colors duration-700"></div>

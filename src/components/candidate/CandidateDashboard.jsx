@@ -47,9 +47,14 @@ const CandidateDashboard = ({ exams, onStartExam, profile, user }) => {
   const availableExams = exams.filter(e => 
     allottedExamIds.includes(e.id) && !completedExamIds.includes(e.id)
   );
-  const filteredExams = availableExams.filter(e =>
-    e.title?.toLowerCase().includes(searchQuery.toLowerCase().trim())
-  );
+  const filteredExams = availableExams
+    .filter(e => e.title?.toLowerCase().includes(searchQuery.toLowerCase().trim()))
+    .sort((a, b) => {
+      if (a.created_at && b.created_at) {
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      }
+      return 0;
+    });
 
   return (
     <>
@@ -64,11 +69,11 @@ const CandidateDashboard = ({ exams, onStartExam, profile, user }) => {
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-8 mb-16 border-b border-slate-200 pb-12">
           <div>
             <h1 className="text-4xl md:text-6xl font-black tracking-tight text-[#1e293b] mb-4 font-serif">
-              Scholar Dashboard
+              User Dashboard
             </h1>
             <p className="text-[#A51C30] font-black text-xs uppercase tracking-[0.4em] mb-2">Academic Excellence Command</p>
             <p className="text-lg font-medium text-slate-500">
-              Welcome, <span className="text-[#1e293b] font-serif font-black">{profile?.full_name || 'Scholar'}</span>
+              Welcome, <span className="text-[#1e293b] font-serif font-black">{profile?.full_name || 'User'}</span>
             </p>
           </div>
           <div className="bg-white px-8 py-5 rounded-[2rem] border border-slate-100 shadow-xl flex items-center gap-5">
@@ -87,7 +92,7 @@ const CandidateDashboard = ({ exams, onStartExam, profile, user }) => {
         <section className="mb-20">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10 pb-6 border-b border-slate-100">
             <h2 className="text-3xl font-black tracking-tight text-[#1e293b] font-serif flex items-center gap-4">
-              Curriculum Evaluations
+              Exams
               {searchQuery && (
                 <span className="text-[10px] font-black bg-[#A51C30]/5 text-[#A51C30] px-4 py-2 rounded-full border border-[#A51C30]/10 uppercase tracking-widest">
                   {filteredExams.length} Identified
@@ -126,7 +131,7 @@ const CandidateDashboard = ({ exams, onStartExam, profile, user }) => {
                     <div className="w-20 h-20 rounded-full bg-slate-50 flex items-center justify-center text-slate-200 mb-6">
                        <svg width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><path d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18c-2.305 0-4.408.867-6 2.292m0-14.25v14.25" /></svg>
                     </div>
-                    <p className="text-slate-400 font-serif text-xl">The curriculum is currently empty.</p>
+                    <p className="text-slate-400 font-serif text-xl">No exams are currently available.</p>
                     <p className="text-slate-300 font-black text-[9px] uppercase tracking-[0.4em] mt-3">Await faculty assignment for upcoming evaluations.</p>
                   </>
                 )}

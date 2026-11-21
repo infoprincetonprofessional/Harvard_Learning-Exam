@@ -17,6 +17,7 @@ const ManageQuestions = ({ exam, onBack }) => {
   const [isUploading, setIsUploading] = useState(false);
   const [showJsonModal, setShowJsonModal] = useState(false);
   const [jsonInput, setJsonInput] = useState('');
+  const [isDeletingAll, setIsDeletingAll] = useState(false);
 
   useEffect(() => {
     fetchQuestions();
@@ -75,6 +76,112 @@ const ManageQuestions = ({ exam, onBack }) => {
     const { error } = await supabase.from('questions').delete().eq('id', id);
     if (!error) fetchQuestions();
   };
+
+  const handleDeleteAllQuestions = async () => {
+    if (questions.length === 0) return;
+    const countToDelete = questions.length;
+    const isConfirmed = await confirm({
+      title: 'Delete All Questions',
+      message: `Are you sure you want to permanently delete all ${countToDelete} questions from this exam? This action cannot be reversed.`,
+      type: 'error',
+      confirmText: `Delete All (${countToDelete})`
+    });
+    if (!isConfirmed) return;
+
+    try {
+      setIsDeletingAll(true);
+
+      // Collect all question IDs currently loaded
+      const questionIds = questions.map(q => q.id).filter(Boolean);
+
+      // 1. Delete by Primary Key in batches (avoids URL length limits and ensures direct row deletion)
+      if (questionIds.length > 0) {
+        for (let i = 0; i < questionIds.length; i += 30) {
+          const batch = questionIds.slice(i, i + 30);
+          const { error: batchErr } = await supabase
+            .from('questions')
+            .delete()
+            .in('id', batch);
+          if (batchErr) {
+            console.warn('Batch delete warning:', batchErr);
+          }
+        }
+      }
+
+      // 2. Also delete by exam_id filter to catch any remaining questions
+      if (exam?.id) {
+        await supabase
+          .from('questions')
+          .delete()
+          .eq('exam_id', exam.id);
+      }
+
+      // 3. Immediately clear local state
+      setQuestions([]);
+
+      // 4. Check for any stubborn rows and delete individually if needed
+      if (exam?.id) {
+        const { data: remaining } = await supabase
+          .from('questions')
+          .select('id')
+          .eq('exam_id', exam.id);
+
+        if (remaining && remaining.length > 0) {
+          await Promise.all(
+            remaining.map(r => supabase.from('questions').delete().eq('id', r.id))
+          );
+        }
+      }
+
+      // 5. Final sync from database
+      await fetchQuestions();
+      toast(`All ${countToDelete} questions deleted permanently`, 'success');
+    } catch (err) {
+      console.error('Delete All Questions Error:', err);
+      toast('Failed to delete questions: ' + err.message, 'error');
+      fetchQuestions();
+    } finally {
+      setIsDeletingAll(false);
+    }
+  };
+
+  // Real-time detection of question count in pasted JSON
+  const detectedQuestionCount = React.useMemo(() => {
+    if (!jsonInput.trim()) return 0;
+    try {
+      let rawText = jsonInput.trim();
+      if (rawText.startsWith('```')) {
+        rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      }
+      if (rawText.startsWith('"') && rawText.endsWith('"') && (rawText.includes('\\"') || rawText.includes('{'))) {
+        try {
+          const unquoted = JSON.parse(rawText);
+          if (typeof unquoted === 'string') rawText = unquoted;
+        } catch {}
+      }
+      let parsed = JSON.parse(rawText);
+      if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+
+      let items = [];
+      if (Array.isArray(parsed)) {
+        items = parsed;
+      } else if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.data)) items = parsed.data;
+        else if (Array.isArray(parsed.questions)) items = parsed.questions;
+        else if (Array.isArray(parsed.items)) items = parsed.items;
+        else if (Array.isArray(parsed.mcqs)) items = parsed.mcqs;
+        else if (Array.isArray(parsed.quiz)) items = parsed.quiz;
+        else if (Array.isArray(parsed.records)) items = parsed.records;
+        else {
+          const arr = Object.values(parsed).find(v => Array.isArray(v));
+          items = arr || [parsed];
+        }
+      }
+      return items.filter(it => it && (it.question || it.question_text || it.text)).length;
+    } catch {
+      return 0;
+    }
+  }, [jsonInput]);
 
   const handleExcelUpload = async (e) => {
     const file = e.target.files[0];
@@ -214,15 +321,56 @@ const ManageQuestions = ({ exam, onBack }) => {
         return;
       }
 
+      let rawText = jsonInput.trim();
+      // Strip markdown code block wrapper if present (e.g. ```json ... ```)
+      if (rawText.startsWith('```')) {
+        rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      }
+      // Handle outer escaped string wrapper if user copied as a string literal
+      if (rawText.startsWith('"') && rawText.endsWith('"') && (rawText.includes('\\"') || rawText.includes('{'))) {
+        try {
+          const unquoted = JSON.parse(rawText);
+          if (typeof unquoted === 'string') rawText = unquoted;
+        } catch {
+          // ignore
+        }
+      }
+
       let parsed;
       try {
-        parsed = JSON.parse(jsonInput);
+        parsed = JSON.parse(rawText);
+        if (typeof parsed === 'string') {
+          parsed = JSON.parse(parsed);
+        }
       } catch (e) {
         throw new Error('Invalid JSON format: ' + e.message);
       }
 
-      const items = Array.isArray(parsed) ? parsed : [parsed];
-      
+      // Smart array detection: unwraps nested arrays like { data: [...] }, { questions: [...] }, etc.
+      let items = [];
+      if (Array.isArray(parsed)) {
+        items = parsed;
+      } else if (parsed && typeof parsed === 'object') {
+        if (Array.isArray(parsed.data)) {
+          items = parsed.data;
+        } else if (Array.isArray(parsed.questions)) {
+          items = parsed.questions;
+        } else if (Array.isArray(parsed.items)) {
+          items = parsed.items;
+        } else if (Array.isArray(parsed.mcqs)) {
+          items = parsed.mcqs;
+        } else if (Array.isArray(parsed.quiz)) {
+          items = parsed.quiz;
+        } else if (Array.isArray(parsed.records)) {
+          items = parsed.records;
+        } else {
+          const arrayProperty = Object.values(parsed).find(v => Array.isArray(v));
+          items = arrayProperty || [parsed];
+        }
+      } else {
+        items = [parsed];
+      }
+
       let successCount = 0;
       let skipCount = 0;
 
@@ -441,9 +589,26 @@ const ManageQuestions = ({ exam, onBack }) => {
 
         {/* Question Schema List */}
         <div className="lg:col-span-7 flex flex-col gap-6 order-1 lg:order-2 w-full">
-          <div className="flex items-center justify-between mb-2">
-            <h3 className="text-xl font-black tracking-tight" style={{ color: 'var(--text-dark)' }}>Existing Questions</h3>
-            <span className="text-sm font-black bg-primary-500/10 text-primary-500 px-3 py-1 rounded-full border border-primary-500/20">{questions.length} Added</span>
+          <div className="flex items-center justify-between mb-2 flex-wrap gap-3">
+            <div className="flex items-center gap-3">
+              <h3 className="text-xl font-black tracking-tight" style={{ color: 'var(--text-dark)' }}>Existing Questions</h3>
+              <span className="text-sm font-black bg-primary-500/10 text-primary-500 px-3.5 py-1 rounded-full border border-primary-500/20 shadow-sm">
+                {questions.length} Added
+              </span>
+            </div>
+
+            {questions.length > 0 && (
+              <button
+                type="button"
+                onClick={handleDeleteAllQuestions}
+                disabled={isDeletingAll}
+                className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all active:scale-95 shadow-sm"
+                title="Delete all questions in this exam"
+              >
+                <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                {isDeletingAll ? 'Deleting All...' : 'Delete All Questions'}
+              </button>
+            )}
           </div>
           
           <div className="flex flex-col gap-5 min-w-0 w-full animate-slide-up" style={{ animationDelay: '100ms' }}>
@@ -515,6 +680,33 @@ const ManageQuestions = ({ exam, onBack }) => {
                 </div>
               ))
             )}
+
+            {/* Bottom Total & Actions Bar */}
+            {questions.length > 0 && (
+              <div className="p-6 rounded-3xl border bg-white shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4 mt-2" style={{ borderColor: 'var(--glass-border)' }}>
+                <div className="flex items-center gap-4">
+                  <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-600 flex items-center justify-center font-black">
+                    <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">Registry Summary</span>
+                    <p className="text-xl font-black text-[#1e293b] font-serif">
+                      Total Questions Added: <span className="text-primary-500">{questions.length}</span>
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleDeleteAllQuestions}
+                  disabled={isDeletingAll}
+                  className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all active:scale-95 shadow-sm"
+                >
+                  <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                  {isDeletingAll ? 'Deleting All...' : `Delete All ${questions.length} Questions`}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -545,6 +737,20 @@ const ManageQuestions = ({ exam, onBack }) => {
                   className="w-full h-80 bg-slate-50/50 border-2 border-slate-200/50 rounded-2xl p-6 font-mono text-sm focus:border-primary-500/50 outline-none transition-all resize-none shadow-inner"
                   style={{ color: '#334155' }}
                 />
+
+                {/* Real-time Question Counter at bottom-right of textarea (as requested) */}
+                <div className="absolute bottom-4 right-4 z-10 pointer-events-none">
+                  {detectedQuestionCount > 0 ? (
+                    <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-black shadow-lg animate-fade-in border border-emerald-400/30">
+                      <span className="w-2 h-2 rounded-full bg-white animate-ping"></span>
+                      <span>{detectedQuestionCount} {detectedQuestionCount === 1 ? 'Question' : 'Questions'} Detected</span>
+                    </div>
+                  ) : jsonInput.trim() ? (
+                    <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-800 text-slate-300 text-xs font-bold shadow-md">
+                      <span>0 questions detected</span>
+                    </div>
+                  ) : null}
+                </div>
               </div>
 
               <div className="bg-blue-500/5 border border-blue-500/10 rounded-2xl p-4 flex gap-4">
@@ -563,7 +769,9 @@ const ManageQuestions = ({ exam, onBack }) => {
                 onClick={handleJsonInject}
                 className="w-full !py-4 rounded-2xl bg-[#0F172A] text-white hover:bg-[#1E293B] transition-all font-black tracking-widest flex items-center justify-center gap-3 group shadow-xl"
               >
-                INJECT CODE INTO DATABASE
+                {detectedQuestionCount > 0 
+                  ? `INJECT ${detectedQuestionCount} QUESTIONS INTO DATABASE` 
+                  : 'INJECT CODE INTO DATABASE'}
                 <svg className="group-hover:translate-x-1 transition-transform" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
               </button>
             </div>

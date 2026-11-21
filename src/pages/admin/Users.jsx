@@ -310,10 +310,10 @@ const Users = ({ user, profile: activeProfile }) => {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-8 mb-12 animate-fade-in border-b border-slate-200 pb-10">
           <div>
             <h1 className="text-4xl md:text-5xl font-black tracking-tight mb-2 text-[#1e293b] font-serif">
-              {isSuperAdmin ? 'Institutional Governance' : 'Scholar Registry'}
+              {isSuperAdmin ? 'Institutional Governance' : 'User Registry'}
             </h1>
             <p className="text-[#A51C30] font-black text-[10px] uppercase tracking-[0.4em]">
-              {isSuperAdmin ? 'Administrative personnel and collegiate access oversight' : 'Comprehensive directory of active scholar accounts'}
+              {isSuperAdmin ? 'Administrative personnel and user access oversight' : 'Comprehensive directory of active user accounts'}
             </p>
           </div>
           <div className="flex flex-col sm:flex-row items-center gap-4">
@@ -334,7 +334,7 @@ const Users = ({ user, profile: activeProfile }) => {
             <Link to="/admin/users/new" className="w-full sm:w-auto">
               <button className="btn-premium w-full sm:w-auto !py-3 !px-8">
                 <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path d="M12 4.5v15m7.5-7.5h-15"/></svg>
-                Enroll Scholar
+                Enroll User
               </button>
             </Link>
           </div>
@@ -344,7 +344,7 @@ const Users = ({ user, profile: activeProfile }) => {
         {isSuperAdmin && (
           <div className="flex gap-2 mb-12 p-2 rounded-[2rem] w-fit bg-white border border-slate-100 shadow-sm">
             {[
-              { id: 'candidates', label: 'Scholars', icon: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z"/></svg> },
+              { id: 'candidates', label: 'User', icon: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z"/></svg> },
               { id: 'roles', label: 'Faculty Access', icon: <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.333 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751A11.956 11.956 0 0112 2.714z"/></svg> }
             ].map(tab => (
               <button
@@ -363,14 +363,14 @@ const Users = ({ user, profile: activeProfile }) => {
           </div>
         )}
 
-        {/* ── SCHOLARS TAB ── */}
+        {/* ── USER TAB ── */}
         {activeTab === 'candidates' && (
           <>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mb-16">
               {[
                 { label: 'Total Registry', value: users.length },
                 { label: 'Administrative Faculty', value: users.filter(u => u.role === 'admin').length },
-                { label: 'Active Scholars', value: users.filter(u => u.role === 'candidate').length }
+                { label: 'Active Users', value: users.filter(u => u.role === 'candidate').length }
               ].map((stat, i) => (
                 <div key={i} className="bg-white p-8 rounded-[2.5rem] border border-slate-50 shadow-xl flex flex-col gap-2 animate-slide-up" style={{ animationDelay: `${i * 100}ms` }}>
                   <span className="text-[10px] font-black uppercase tracking-[0.3em] text-[#A51C30]">{stat.label}</span>
@@ -387,7 +387,7 @@ const Users = ({ user, profile: activeProfile }) => {
                 </div>
               ) : filteredUsers.length === 0 ? (
                 <div className="col-span-full py-24 text-center bg-white rounded-[3rem] border border-slate-50">
-                  <p className="text-slate-400 font-serif text-lg">No scholars found matching the criteria.</p>
+                  <p className="text-slate-400 font-serif text-lg">No users found matching the criteria.</p>
                 </div>
               ) : (
                 filteredUsers.map((u, i) => (
@@ -479,7 +479,7 @@ const Users = ({ user, profile: activeProfile }) => {
                     </div>
                     <div className="text-center">
                       <div className="text-4xl font-black text-[#1e293b] font-serif">{users.filter(u => u.role === 'candidate').length}</div>
-                      <div className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 mt-2">Active Scholars</div>
+                      <div className="text-[10px] font-black uppercase tracking-[0.2em] text-slate-400 mt-2">Active Users</div>
                     </div>
                   </div>
                </div>
@@ -542,7 +542,7 @@ const Users = ({ user, profile: activeProfile }) => {
                       <div className="flex items-center gap-10">
                          <div className="hidden lg:flex flex-col items-end">
                             <span className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-400">Authorization Status</span>
-                            <span className={`text-[10px] font-black uppercase tracking-[0.2em] mt-1 ${isAdmin ? 'text-[#A51C30]' : 'text-slate-400'}`}>{isAdmin ? 'Faculty Privileges' : 'Scholar Credentials'}</span>
+                            <span className={`text-[10px] font-black uppercase tracking-[0.2em] mt-1 ${isAdmin ? 'text-[#A51C30]' : 'text-slate-400'}`}>{isAdmin ? 'Faculty Privileges' : 'User Credentials'}</span>
                          </div>
                          <button
                             onClick={() => handleToggleRole(u)}

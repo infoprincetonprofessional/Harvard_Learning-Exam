@@ -149,7 +149,7 @@ const MultiSelectExams = ({ exams = [], selectedIds = [], onToggle, onChange, la
               {exams.length === 0 ? (
                 <div className="py-6 px-4 text-center text-slate-400 text-xs space-y-1">
                   <p className="font-bold">No examinations found in database.</p>
-                  <p className="text-[11px] text-slate-400 font-normal">Please add examinations in the Curriculum tab first.</p>
+                  <p className="text-[11px] text-slate-400 font-normal">Please add examinations in the Exams tab first.</p>
                 </div>
               ) : filteredExams.length === 0 ? (
                 <div className="py-6 px-4 text-center text-slate-400 text-xs space-y-2">

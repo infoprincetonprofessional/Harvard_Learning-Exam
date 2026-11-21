@@ -149,7 +149,7 @@ export default function AdmissionsManagement({ user, profile }) {
 
     const examList = (createdCredentials.allottedExams && createdCredentials.allottedExams.length > 0)
       ? createdCredentials.allottedExams.join(', ')
-      : 'General Curriculum (No specific exam restricted)';
+      : 'General Exams (No specific exam restricted)';
 
     const fullDetails = `🎓 HARVARD LEARNING — CANDIDATE LOGIN CREDENTIALS
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

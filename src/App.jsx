@@ -138,8 +138,18 @@ function App() {
     try {
       const { data, error } = await supabase
         .from('exams')
-        .select('*');
-      if (data) setExams(data);
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (data) {
+        // Smart sort ensuring newest evaluations always appear at the top
+        const sorted = [...data].sort((a, b) => {
+          if (a.created_at && b.created_at) {
+            return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+          }
+          return 0;
+        });
+        setExams(sorted);
+      }
       if (error) console.error('Fetch Exams Error:', error);
     } catch (err) {
       console.error('Fetch Exams Exception:', err);
@@ -159,8 +169,10 @@ function App() {
         return;
       }
 
-      if (data) {
+      if (data && data.length > 0) {
         toast('New examination session created successfully', 'success');
+        // Optimistically prepend newly created exam at the very top of the list
+        setExams((prev) => [data[0], ...prev.filter((e) => e.id !== data[0].id)]);
         fetchExams();
       }
     } catch (err) {
@@ -176,6 +188,7 @@ function App() {
         toast(`Error deleting exam: ${error.message}`, 'error');
       } else {
         toast('Exam session deleted permanently', 'success');
+        setExams((prev) => prev.filter((e) => e.id !== id));
         fetchExams();
       }
     } catch (err) {

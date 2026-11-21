@@ -331,7 +331,7 @@ const ServiceDelivery = ({ user, profile }) => {
                 </h3>
                 <p className="text-slate-500 text-sm max-w-md mx-auto">
                   {candidates.length === 0 
-                    ? 'When new candidates are added in Scholars or sign up in the portal, they will automatically appear here in real time.'
+                    ? 'When new candidates are added in User or sign up in the portal, they will automatically appear here in real time.'
                     : 'No candidate matches your current search criteria.'
                   }
                 </p>
