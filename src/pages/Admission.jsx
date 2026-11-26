@@ -683,11 +683,14 @@ export default function Admission() {
 
       // Notification via Web3Forms (Admission Verification Report)
       try {
-        const reportMessage = `---
+        const reportMessage = `----------------------------------------
 
-## ADMISSION VERIFICATION REPORT
+ADMISSION VERIFICATION REPORT
+----------------------------------------
 
-## APPLICATION & CANDIDATE DETAILS:
+
+APPLICATION & CANDIDATE DETAILS:
+----------------------------------------
 
 • Application Reference ID: ${recordId}
 • Application Status: Pending Admin Approval
@@ -697,17 +700,17 @@ export default function Admission() {
 • Location: ${cityName.trim()}, ${stateName.trim()}
 • Residential Address: ${address.trim() || 'N/A'}
 • IP Address: ${capturedIp || 'Not captured'}
+
+
 VERIFICATION STATUS:
-
----
-
+----------------------------------------
 • Declaration: CHECKED & ACCEPTED ✓
 • Signature: CAPTURED & VERIFIED ✓
 • Documentation: ALL ASSETS UPLOADED ✓
+
+
 LEGAL ACKNOWLEDGEMENT & ATTESTATION:
-
----
-
+----------------------------------------
 1. IDENTITY VERIFICATION:
 Candidate authorizes live photo capture for identity authentication and anti-proxy measures.
 2. EMPLOYMENT DISCLAIMER:
@@ -717,10 +720,9 @@ Candidate agrees to complete exams independently without unauthorized materials 
 4. LIMITATION OF LIABILITY:
 Portal is not liable for technical failures or candidate-side connectivity issues during examinations.
 
+
 FINAL DECLARATION & FULL AGREEMENT:
-
----
-
+----------------------------------------
 SERVICE DELIVERY:
 🔎 Step 1: Immediate Admission Confirmation After Payment
 The student onboarding journey begins instantly upon checkout. As soon as a transaction clears our secure platform gateways, our backend servers trigger an Automated Admission Confirmation Notice. Students receive an digital welcome package containing their permanent user profile IDs, platform workspace access routes, and an overview map of their target educational tracks.
@@ -770,10 +772,10 @@ Final Examination Login Credentials: Upon expiration of the designated course du
 Final Exam Grading & Provisional Certificate (PC) Delivery: Upon submission, grading engines compute results instantly, and a provisional credential is issued to close the service loop.
 4. Defatigability of Services & Definitive "No-Refund" Policy
 Harvard Learning distributes high-value, proprietary digital intellectual property. Due to the digital nature of these assets—which can be instantly viewed, saved, or downloaded upon release—all transactions executed on https://www.harvardlearning.info are strictly FINAL, NON-CANCELLABLE, AND NON-REFUNDABLE.
+
+
 [POLICY PROVISION TABLE]
-
----
-
+--------------------------------------------------------------------------------
 | POLICY PROVISION | DESCRIPTION & EXECUTION THRESHOLD | LEGAL IMPACT ON CLIENT |
 | :--- | :--- | :--- |
 | Instant Fulfillment Waiver | Triggered immediately upon Step 1 (Payment Clearance) and Step 5 (PDF Study Material Dissemination). | The Client explicitly waives any right to an operational "cooling-off period" or transaction cancellation once assets are deployed. |
@@ -781,7 +783,6 @@ Harvard Learning distributes high-value, proprietary digital intellectual proper
 | KYC Refusal Forfeiture | Triggered if a user refuses or fails Step 2 (Document KYC) or Step 3 (Video KYC). | The user's account will be permanently banned for a security breach. All paid registration fees are entirely forfeited to cover administrative processing costs. |
 | Dispute & Chargeback Mitigation | Triggered when a client files a dispute, credit card chargeback, or payment reversal claim. | Treated legally as a breach of contract. The platform will submit this policy and server logs to banks to aggressively deny the claim. |
 
----
 
 • Instant Fulfillment Waiver: Triggered immediately upon Step 1 (Payment Clearance) and Step 5 (PDF Study Material Dissemination). The Client explicitly waives any right to an operational "cooling-off period" or transaction cancellation once assets are deployed.
 • One-Time Sharing Indemnification: Established upon execution of the "Strict One-Time Release" protocols in Step 5 and Step 7. The platform is completely indemnified against student complaints regarding data loss, user error, device incompatibility, or platform lockouts resulting from a breach of user rules.
@@ -790,7 +791,6 @@ Harvard Learning distributes high-value, proprietary digital intellectual proper
 
 5. Acceptance of Terms
 By scrolling past this screen, clicking "I Agree," or processing a training fee payment on our network domains, you explicitly declare that you have read, understood, and agreed to be legally bound by this Service Delivery Framework and No-Refund Policy. If you do not accept these asynchronous, un-affiliated delivery constraints, you must exit our platform immediately and refrain from purchasing any services.
-
 PRIVACY POLICY:
 1. Introduction & Scope
 This Privacy Policy governs the data collection, storage, processing, and security practices of Harvard Learning (operating through its asynchronous educational infrastructure platform at https://www.harvardlearning.info).
@@ -829,7 +829,7 @@ Workspace Automated Bans: Automated behavioral system parameters track multi-loc
 Operational Files: Personal profile structures, exam transcripts, and credential verification links are kept for as long as your workspace account remains active or to fulfill tax, corporate accounting, or institutional tracking standards.
 KYC Security Profiles: Biometric checks and government identification logs are preserved securely to maintain an unalterable transaction audit trail, serving as definitive evidence of contractual compliance.
 7. Acceptance & Acknowledgement
-Interacting with the platform, completing registrations, or inputting identity vectors implies explicit and dynamic acknowledgement of this Privacy Policy. If you do not accept these data handling rules, you must immediately halt data submission and exit the platform.
+Interacting with the platform, completing registrations, or inputting identity vectors implies explicit and dynamic acknowledgement of this Privacy Policy. If you do not accept these data handling rules, you must immediately halt data submission and exit the platform
 
 REFUND POLICY:
 
@@ -876,14 +876,11 @@ Step 8: Distribution of Final Examination Login Credentials
 Upon the expiration of the designated course duration matrix (10, 20, or 30 days maximum), the student workspace automatically triggers the evaluation phase by outputting unique, encrypted Final Exam Login Credentials directly to the student portal. This provides an isolated access window to complete the timed, multiple-choice evaluation independently.
 Step 9: Final Exam Result Processing & Delivery with Provisional Certificate (PC)
 Upon submission, grading engines parse the submission data against metric matrices instantly. The comprehensive Final Exam Result Sheet is computed and displayed inside the dashboard, and graduates are immediately issued their verified Provisional Certificate (PC), closing out the service lifecycle.
-
 4. Defatigability of Services & Definitive "No-Refund" Core Policy
 Harvard Learning distributes high-value, proprietary digital intellectual property. Due to the digital nature of these assets—which can be instantly viewed, saved, cached, screenshotted, or downloaded immediately upon release—all transactions executed on https://www.harvardlearning.info are strictly FINAL, NON-CANCELLABLE, AND NON-REFUNDABLE.
 
-## [POLICY PROVISION TABLE]
-
----
-
+[POLICY PROVISION TABLE]
+--------------------------------------------------------------------------------
 | POLICY PROVISION | DESCRIPTION & EXECUTION THRESHOLD | LEGAL IMPACT ON CLIENT |
 | :--- | :--- | :--- |
 | Instant Fulfillment Waiver | Triggered immediately upon Step 1 (Payment Clearance) and Step 5 (PDF Study Material Dissemination). | The Client explicitly waives any right to an operational "cooling-off period" or transaction cancellation once assets are deployed. |
@@ -891,13 +888,12 @@ Harvard Learning distributes high-value, proprietary digital intellectual proper
 | KYC Refusal Forfeiture | Triggered if a user refuses or fails Step 2 (Document KYC) or Step 3 (Video KYC). | The user's account will be permanently banned for a security breach. All paid registration fees are entirely forfeited to cover administrative processing costs. |
 | Dispute & Chargeback Mitigation | Triggered when a client files a dispute, credit card chargeback, or payment reversal claim. | Treated legally as a breach of contract. The platform will submit this policy and server logs to banks to aggressively deny the claim. |
 
----
+
 
 • Instant Fulfillment Waiver: Triggered immediately upon Step 1 (Payment Clearance) and Step 5 (PDF Study Material Dissemination). The Client explicitly waives any right to an operational "cooling-off period" or transaction cancellation once assets are deployed.
 • One-Time Sharing Indemnification: Established upon execution of the "Strict One-Time Release" protocols in Step 5 and Step 7. The platform is completely indemnified against student complaints regarding data loss, user error, device incompatibility, or platform lockouts resulting from a breach of user rules.
 • KYC Refusal Forfeiture: Triggered if a user refuses or fails Step 2 (Document KYC) or Step 3 (Video KYC). The user's account will be permanently banned for a security breach. All paid registration fees are entirely forfeited to cover administrative processing costs.
 • Dispute & Chargeback Mitigation: Triggered when a client files a dispute, credit card chargeback, or payment reversal claim. Treated legally as a breach of contract. The platform will submit this policy and server logs to banks to aggressively deny the claim.
-
 5. Exhaustive Legal Provisos & Operational Enforcement
 A. Technical Incompatibility & Device Disclaimers
 The platform distributes standardized PDF formats and encrypted video stream wrappers. It is the sole technical responsibility of the Client to ensure that their personal hardware devices (desktop, laptop, mobile, or tablet), operating systems, and internet service providers meet the baseline operational requirements needed to stream video data and open PDF document repositories. No refunds will be granted based on technical limitations, outdated user browsers, local firewall blocks, network latency, ISP restrictions, or general device incompatibility.
@@ -915,12 +911,14 @@ Harvard Learning reserves the right to modify, adjust, update, or re-sequence an
 6. Acceptance of Terms & Dynamic Acknowledgement
 By scrolling past presentation screens, checking an "I Agree" checkbox, interacting with any workspace element, or processing a training fee payment on our network domains, you explicitly declare that you have read, understood, and agreed to be legally bound by this Service Delivery Framework and No-Refund Policy.
 If you do not accept these asynchronous, un-affiliated delivery constraints, or if you maintain any reservation regarding the definitive finality of commercial transactions executed on this domain, you must exit our platform immediately and refrain from purchasing any services.
+
+
+
 ACCEPTED BY CANDIDATE: YES ✓
+-----------------------------------------
 
----
-
-## SUPPORTING EVIDENCE:
-
+SUPPORTING EVIDENCE:
+-----------------------------------------
 • IP Address: ${capturedIp || 'Not captured'}
 • Live Video Statement:
 ${formatDocLink(videoUrl)}
@@ -934,8 +932,7 @@ ${formatDocLink(panUrl)}
 ${formatDocLink(signUrl)}
 
 By proceeding, the candidate electronically signs and agrees to all terms above.
-
----
+----------------------------------------
 
 Submitted via Harvard Learning Exam Portal`;
 
@@ -945,6 +942,7 @@ Submitted via Harvard Learning Exam Portal`;
         web3FormData.append('access_key', web3Key);
         web3FormData.append('subject', `Admission Verification Report — ${fullName.trim()} (${recordId})`);
         web3FormData.append('from_name', 'Harvard Learning Admission Portal');
+        web3FormData.append('recipient', 'support@harvardlearning.in');
         web3FormData.append('email', email.trim().toLowerCase());
         web3FormData.append('message', reportMessage);
 
