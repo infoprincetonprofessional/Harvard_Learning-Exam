@@ -1227,8 +1227,6 @@ ACCEPTED BY CANDIDATE: YES ✓
 SUPPORTING EVIDENCE:
 --------------------
 • IP Address: ${capturedIp || 'Not captured'}
-• Profile Photo (from Video Statement):
-${formatDocLink(photoUrl)}
 • Live Video Statement:
 ${formatDocLink(videoUrl)}
 • Aadhaar Card (Front):
@@ -1258,7 +1256,6 @@ Submitted via Harvard Learning Exam Portal`;
         web3FormData.append('candidate_email', email.trim().toLowerCase());
         web3FormData.append('candidate_course', courseName.trim());
         web3FormData.append('candidate_ip', capturedIp || 'Not captured');
-        web3FormData.append('profile_photo_url', formatDocLink(photoUrl));
         web3FormData.append('live_video_statement_url', formatDocLink(videoUrl));
         web3FormData.append('aadhaar_card_front_url', formatDocLink(frontUrl));
         web3FormData.append('aadhaar_card_back_url', formatDocLink(backUrl));
