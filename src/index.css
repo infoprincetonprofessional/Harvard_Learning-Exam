@@ -52,12 +52,34 @@ h1, h2, h3, h4, .font-serif {
   letter-spacing: -0.02em;
 }
 
+html,
 body {
   background: var(--bg-gradient);
   color: var(--text-dark);
   line-height: 1.6;
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Mobile & iOS Safari ergonomics */
+button,
+a,
+[role="button"],
+[role="checkbox"],
+label {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }
 
 /* Modern Minimalist Scrollbar */
@@ -83,13 +105,16 @@ body {
 .glass-navbar {
   @apply sticky top-0 z-50 transition-all duration-500 border-t-4 border-t-[#A51C30];
   background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   border-bottom: 2px solid var(--glass-border);
   box-shadow: 0 10px 40px rgba(165, 28, 48, 0.05);
 }
 
 .glass-card-saas {
-  @apply backdrop-blur-md rounded-3xl shadow-xl transition-all duration-500;
+  @apply rounded-3xl shadow-xl transition-all duration-500;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   background: var(--card-bg);
   border: 1px solid var(--glass-border);
 }

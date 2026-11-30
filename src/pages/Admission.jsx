@@ -278,41 +278,62 @@ export default function Admission() {
 
   const extractFrameFromVideoBlob = (blob) => {
     return new Promise((resolve) => {
+      let settled = false;
+      let tempUrl = null;
+      let timerId = null;
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        if (timerId) clearTimeout(timerId);
+        if (tempUrl) URL.revokeObjectURL(tempUrl);
+        resolve(result);
+      };
+
       try {
         const video = document.createElement('video');
         video.muted = true;
         video.playsInline = true;
-        const tempUrl = URL.createObjectURL(blob);
+        video.preload = 'auto';
+        video.setAttribute('muted', '');
+        video.setAttribute('playsinline', '');
+        video.setAttribute('webkit-playsinline', '');
+
+        tempUrl = URL.createObjectURL(blob);
         video.src = tempUrl;
-        video.currentTime = 0.5;
-        video.onloadeddata = () => {
-          video.currentTime = 0.5;
-        };
-        video.onseeked = () => {
+
+        let seekedOnce = false;
+        const captureFrame = () => {
           try {
             const canvas = document.createElement('canvas');
             canvas.width = video.videoWidth || 640;
             canvas.height = video.videoHeight || 480;
             const ctx = canvas.getContext('2d');
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-            URL.revokeObjectURL(tempUrl);
-            resolve(dataUrl);
+            finish(canvas.toDataURL('image/jpeg', 0.9));
           } catch {
-            URL.revokeObjectURL(tempUrl);
-            resolve(null);
+            finish(null);
           }
         };
-        video.onerror = () => {
-          URL.revokeObjectURL(tempUrl);
-          resolve(null);
+
+        video.onloadeddata = () => {
+          if (seekedOnce) return;
+          seekedOnce = true;
+          try {
+            const targetTime = Number.isFinite(video.duration) && video.duration > 0
+              ? Math.min(0.5, video.duration / 2)
+              : 0.25;
+            video.currentTime = targetTime;
+          } catch {
+            captureFrame();
+          }
         };
-        setTimeout(() => {
-          URL.revokeObjectURL(tempUrl);
-          resolve(null);
-        }, 3000);
+        video.onseeked = captureFrame;
+        video.onerror = () => finish(null);
+        timerId = setTimeout(() => finish(null), 3500);
+        if (typeof video.load === 'function') video.load();
       } catch {
-        resolve(null);
+        finish(null);
       }
     });
   };
@@ -334,16 +355,39 @@ export default function Admission() {
     }
     
     try {
-      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
-        ? 'video/webm;codecs=vp9,opus'
-        : MediaRecorder.isTypeSupported('video/webm')
-        ? 'video/webm'
-        : 'video/mp4';
+      if (typeof MediaRecorder === 'undefined') {
+        setErrorMsg('Video recording is not supported in this browser. Please use an updated Chrome or Safari browser.');
+        return;
+      }
 
-      const mediaRecorder = new MediaRecorder(videoStream, { 
-        mimeType,
-        videoBitsPerSecond: 2500000 
-      });
+      const candidateTypes = [
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+        'video/mp4;codecs=avc1,mp4a.40.2',
+        'video/mp4',
+      ];
+      const supportedMimeType = typeof MediaRecorder.isTypeSupported === 'function'
+        ? candidateTypes.find((type) => {
+            try {
+              return MediaRecorder.isTypeSupported(type);
+            } catch {
+              return false;
+            }
+          }) || ''
+        : '';
+
+      let mediaRecorder;
+      try {
+        mediaRecorder = supportedMimeType
+          ? new MediaRecorder(videoStream, { mimeType: supportedMimeType, videoBitsPerSecond: 2500000 })
+          : new MediaRecorder(videoStream);
+      } catch {
+        // Fallback for iOS Safari versions rejecting mimeType or videoBitsPerSecond options
+        mediaRecorder = supportedMimeType
+          ? new MediaRecorder(videoStream, { mimeType: supportedMimeType })
+          : new MediaRecorder(videoStream);
+      }
       mediaRecorderRef.current = mediaRecorder;
 
       mediaRecorder.ondataavailable = (event) => {
@@ -353,7 +397,8 @@ export default function Admission() {
       };
 
       mediaRecorder.onstop = () => {
-        const blob = new Blob(recordedChunksRef.current, { type: mimeType });
+        const effectiveMimeType = mediaRecorder.mimeType || supportedMimeType || 'video/mp4';
+        const blob = new Blob(recordedChunksRef.current, { type: effectiveMimeType });
         const maxSizeBytes = 500 * 1024 * 1024;
         if (blob.size > maxSizeBytes) {
           setErrorMsg('Recorded video exceeds the maximum 500 MB limit. Please record a shorter statement.');
@@ -416,19 +461,32 @@ export default function Admission() {
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  // Signature Pad Handlers
+  // Signature Pad Handlers (scaled to intrinsic canvas dimensions for mobile/iOS touch accuracy)
+  const getCanvasPoint = (e, canvas) => {
+    const rect = canvas.getBoundingClientRect();
+    const touch = e.touches?.[0] || e.changedTouches?.[0];
+    const clientX = touch ? touch.clientX : e.clientX;
+    const clientY = touch ? touch.clientY : e.clientY;
+    const scaleX = rect.width ? canvas.width / rect.width : 1;
+    const scaleY = rect.height ? canvas.height / rect.height : 1;
+    return {
+      x: (clientX - rect.left) * scaleX,
+      y: (clientY - rect.top) * scaleY,
+    };
+  };
+
   const startDrawing = (e) => {
+    if (e.cancelable && e.type.startsWith('touch')) e.preventDefault();
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
-    const rect = canvas.getBoundingClientRect();
-    const x = (e.clientX || (e.touches && e.touches[0].clientX)) - rect.left;
-    const y = (e.clientY || (e.touches && e.touches[0].clientY)) - rect.top;
-    
+    const { x, y } = getCanvasPoint(e, canvas);
+
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.lineWidth = 2.5;
     ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     ctx.strokeStyle = '#1e1b4b';
     setIsDrawing(true);
     setHasSigned(true);
@@ -436,13 +494,12 @@ export default function Admission() {
 
   const draw = (e) => {
     if (!isDrawing) return;
+    if (e.cancelable && e.type.startsWith('touch')) e.preventDefault();
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
-    const rect = canvas.getBoundingClientRect();
-    const x = (e.clientX || (e.touches && e.touches[0].clientX)) - rect.left;
-    const y = (e.clientY || (e.touches && e.touches[0].clientY)) - rect.top;
-    
+    const { x, y } = getCanvasPoint(e, canvas);
+
     ctx.lineTo(x, y);
     ctx.stroke();
   };
@@ -1014,7 +1071,7 @@ Submitted via Harvard Learning Exam Portal`;
   }
 
   return (
-    <div className="min-h-screen bg-[#fffcf9] py-12 px-4 font-sans text-slate-900 selection:bg-rose-100 flex flex-col items-center justify-center relative overflow-hidden">
+    <div className="min-h-screen min-h-[100dvh] bg-[#fffcf9] py-6 sm:py-10 px-3 sm:px-6 lg:px-10 font-sans text-slate-900 selection:bg-rose-100 flex flex-col items-center justify-center relative overflow-x-hidden">
       
       {/* Background Academic Auras */}
       <div className="absolute inset-0 pointer-events-none z-0 overflow-hidden bg-[#fffcf9]">
@@ -1022,7 +1079,7 @@ Submitted via Harvard Learning Exam Portal`;
         <div className="absolute bottom-[-10%] left-[-10%] w-[800px] h-[800px] bg-[#C49619]/5 rounded-full blur-[140px] opacity-40" />
       </div>
 
-      <div className="relative z-10 max-w-3xl w-full">
+      <div className="relative z-10 max-w-5xl w-full">
         
         {/* Branding Header */}
         <div className="flex flex-col items-center mb-10 text-center">

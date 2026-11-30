@@ -133,7 +133,7 @@ Instructions: Please log in using the credentials above.`;
 
   return (
     <div className="create-user-page w-full flex flex-col items-center">
-      <div className="glass-card-saas w-full max-w-2xl p-8 md:p-12 relative overflow-hidden group">
+      <div className="glass-card-saas w-full max-w-4xl p-5 sm:p-8 lg:p-12 relative overflow-hidden group">
         <div className="absolute top-0 right-0 p-8 opacity-5 group-hover:opacity-10 transition-opacity duration-500 pointer-events-none">
           <svg width="120" height="120" fill="currentColor" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" /><circle cx="8.5" cy="7" r="4" /><path d="M20 8v6M23 11h-6" /></svg>
         </div>

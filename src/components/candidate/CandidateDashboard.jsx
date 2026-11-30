@@ -59,12 +59,12 @@ const CandidateDashboard = ({ exams, onStartExam, profile, user }) => {
   return (
     <>
     <DisclaimerOverlay user={user} profile={profile} />
-    <div className="premium-container min-h-[calc(100vh-80px)] p-6 md:p-12 relative overflow-hidden font-sans selection:bg-[#A51C30]/10">
+    <div className="premium-container min-h-[calc(100dvh-80px)] p-4 sm:p-6 lg:p-10 relative overflow-x-hidden font-sans selection:bg-[#A51C30]/10">
       {/* Background Ambience - Harvard Crimson & Gold */}
       <div className="absolute top-0 -right-12 w-[40rem] h-[40rem] bg-[#A51C30]/5 rounded-full blur-[160px] animate-blob pointer-events-none"></div>
       <div className="absolute bottom-0 -left-12 w-[40rem] h-[40rem] bg-[#C49619]/5 rounded-full blur-[160px] animate-blob animation-delay-4000 pointer-events-none"></div>
 
-      <div className="relative z-10 max-w-7xl mx-auto animate-fade-in">
+      <div className="relative z-10 w-full max-w-[1600px] mx-auto animate-fade-in">
         {/* Dashboard Header */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-8 mb-16 border-b border-slate-200 pb-12">
           <div>
@@ -115,7 +115,7 @@ const CandidateDashboard = ({ exams, onStartExam, profile, user }) => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 lg:gap-8">
             {filteredExams.length === 0 ? (
               <div className="col-span-full py-24 flex flex-col items-center justify-center bg-white rounded-[3.5rem] border-2 border-dashed border-slate-100 shadow-sm">
                 {searchQuery ? (
@@ -181,7 +181,7 @@ const CandidateDashboard = ({ exams, onStartExam, profile, user }) => {
              </h2>
           </div>
           
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 lg:gap-8">
             {loadingResults ? (
               <div className="col-span-full py-12 flex justify-center">
                 <div className="w-12 h-12 border-4 border-[#A51C30] border-t-transparent rounded-full animate-spin"></div>

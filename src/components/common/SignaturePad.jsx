@@ -2,6 +2,7 @@ import React, { useRef, useState, useEffect } from 'react';
 
 const SignaturePad = ({ onSave, onClear }) => {
   const canvasRef = useRef(null);
+  const hasContentRef = useRef(false);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasContent, setHasContent] = useState(false);
 
@@ -12,6 +13,7 @@ const SignaturePad = ({ onSave, onClear }) => {
     // Set canvas dimensions based on display size
     const resizeCanvas = () => {
       const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
       const dpr = window.devicePixelRatio || 1;
       canvas.width = rect.width * dpr;
       canvas.height = rect.height * dpr;
@@ -38,6 +40,9 @@ const SignaturePad = ({ onSave, onClear }) => {
     if (e.touches && e.touches[0]) {
       clientX = e.touches[0].clientX;
       clientY = e.touches[0].clientY;
+    } else if (e.changedTouches && e.changedTouches[0]) {
+      clientX = e.changedTouches[0].clientX;
+      clientY = e.changedTouches[0].clientY;
     } else {
       clientX = e.clientX;
       clientY = e.clientY;
@@ -50,7 +55,7 @@ const SignaturePad = ({ onSave, onClear }) => {
   };
 
   const startDrawing = (e) => {
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();
     const { x, y } = getCoordinates(e);
     const ctx = canvasRef.current.getContext('2d');
     ctx.beginPath();
@@ -60,19 +65,18 @@ const SignaturePad = ({ onSave, onClear }) => {
 
   const draw = (e) => {
     if (!isDrawing) return;
-    e.preventDefault();
+    if (e.cancelable) e.preventDefault();
     const { x, y } = getCoordinates(e);
     const ctx = canvasRef.current.getContext('2d');
     ctx.lineTo(x, y);
     ctx.stroke();
+    hasContentRef.current = true;
     setHasContent(true);
   };
 
   const stopDrawing = () => {
     if (!isDrawing) return;
     setIsDrawing(false);
-    
-    // Auto-save/convert to blob when user stops drawing
     saveSignature();
   };
 
@@ -80,13 +84,14 @@ const SignaturePad = ({ onSave, onClear }) => {
     const canvas = canvasRef.current;
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    hasContentRef.current = false;
     setHasContent(false);
     if (onClear) onClear();
     if (onSave) onSave(null);
   };
 
   const saveSignature = () => {
-    if (!hasContent) return;
+    if (!hasContentRef.current) return;
     const canvas = canvasRef.current;
     canvas.toBlob((blob) => {
       if (onSave) onSave(blob);

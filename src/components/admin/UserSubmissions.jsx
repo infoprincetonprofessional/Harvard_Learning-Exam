@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import supabase from '../../utils/supabase';
 import { useToast } from '../common/AlertProvider';
+import { getSubmissionAttemptStats, isQuestionAnswerCorrect, normalizeOptionIndex, resolveSelectedAnswerIndex } from '../../utils/examScoring';
+import { useUrlParam } from '../../utils/useUrlParam';
 
 const SubmissionCard = ({ sub, viewDetails, handleToggleRelease, fetchSubmissions, toast }) => {
   const maxScore = sub.total_questions * 5;
@@ -100,32 +102,86 @@ const SubmissionCard = ({ sub, viewDetails, handleToggleRelease, fetchSubmission
 
   const isAtMin = (parseInt(localScore) || 0) <= 0;
   const isAtMax = (parseInt(localScore) || 0) >= maxScore;
+  const attemptStats = getSubmissionAttemptStats(sub);
+  const statusBadges = [
+    {
+      key: 'not_visited',
+      label: 'NOT VISITED',
+      count: attemptStats.notVisited,
+      shapeClass: 'w-4 h-4 rounded-[4px] border-2 border-slate-400 bg-white',
+      shapeStyle: undefined,
+      pillClass: 'bg-slate-50 border-slate-200 text-slate-700',
+    },
+    {
+      key: 'not_answered',
+      label: 'NOT ANSWERED',
+      count: attemptStats.notAnswered,
+      shapeClass: 'w-4 h-4 bg-[#f97316]',
+      shapeStyle: { clipPath: 'polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)' },
+      pillClass: 'bg-orange-50 border-orange-200 text-orange-700',
+    },
+    {
+      key: 'answered',
+      label: 'ANSWERED',
+      count: attemptStats.answered,
+      shapeClass: 'w-4 h-4 bg-[#22c55e]',
+      shapeStyle: { clipPath: 'polygon(50% 0%, 100% 38%, 81% 100%, 19% 100%, 0% 38%)' },
+      pillClass: 'bg-emerald-50 border-emerald-200 text-emerald-700',
+    },
+    {
+      key: 'reviewed',
+      label: 'REVIEWED',
+      count: attemptStats.reviewed,
+      shapeClass: 'w-4 h-4 rounded-full bg-purple-600',
+      shapeStyle: undefined,
+      pillClass: 'bg-purple-50 border-purple-200 text-purple-700',
+    },
+  ];
 
   return (
-    <div className="relative glass-card-saas p-6 border group transition-all duration-500 hover:shadow-lg" style={{ borderColor: 'var(--glass-border)', backgroundColor: isDirty ? 'var(--input-bg)' : 'transparent' }}>
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
+    <div className="relative glass-card-saas p-4 sm:p-6 border group transition-all duration-500 hover:shadow-lg" style={{ borderColor: 'var(--glass-border)', backgroundColor: isDirty ? 'var(--input-bg)' : 'transparent' }}>
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-5 lg:gap-6">
         
-        <div className="flex-1">
-          <div className="flex items-center gap-3 mb-2">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500/10 to-primary-500/10 border border-primary-500/20 flex items-center justify-center text-primary-500 shadow-inner group-hover:scale-110 transition-transform">
+        <div className="flex-1 min-w-0 w-full">
+          <div className="flex items-start sm:items-center gap-3 mb-2 flex-wrap">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500/10 to-primary-500/10 border border-primary-500/20 flex items-center justify-center text-primary-500 shadow-inner shrink-0 group-hover:scale-110 transition-transform">
               <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
             </div>
-            <h4 className="text-xl font-black text-[color:var(--text-dark)] tracking-tight m-0 leading-none">{sub.exams?.title}</h4>
+            <h4 className="text-lg sm:text-xl font-black text-[color:var(--text-dark)] tracking-tight m-0 leading-snug break-words flex-1 min-w-0">{sub.exams?.title}</h4>
             {hasOverride && (
-              <span className="ml-2 px-2 py-0.5 text-[10px] font-bold uppercase tracking-widest bg-amber-500/10 text-amber-500 border border-amber-500/20 rounded-full">Modified</span>
+              <span className="px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-widest bg-amber-500/10 text-amber-500 border border-amber-500/20 rounded-full shrink-0">Modified</span>
             )}
           </div>
-          <div className="flex items-center gap-4 text-sm font-semibold text-[color:var(--text-light)] ml-[52px]">
+          <div className="flex flex-wrap items-center gap-3 text-sm font-semibold text-[color:var(--text-light)] ml-0 sm:ml-[52px]">
             <span className="flex items-center gap-1.5 opacity-80 pb-0.5">
               Original System Score: <span className="font-black text-[color:var(--text-dark)]">{sub.score} / {maxScore}</span>
             </span>
+
+            {/* Per-exam MAP Status Breakdown Icons with Hover Tooltip Labels */}
+            <div className="flex flex-wrap items-center gap-2">
+              {statusBadges.map((badge) => (
+                <div
+                  key={badge.key}
+                  title={`${badge.label}: ${badge.count}${!attemptStats.hasDetailedMeta && badge.key === 'not_visited' ? ' (legacy record)' : ''}`}
+                  className={`relative group/stat inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-black cursor-default transition-transform hover:scale-105 ${badge.pillClass}`}
+                >
+                  <span className={`shrink-0 inline-block ${badge.shapeClass}`} style={badge.shapeStyle} />
+                  <span>{badge.count}</span>
+
+                  {/* Custom Hover Tooltip Label */}
+                  <span className="pointer-events-none opacity-0 group-hover/stat:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-black uppercase tracking-widest whitespace-nowrap shadow-lg z-30">
+                    {badge.label}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-6 ml-[52px] md:ml-0">
+        <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-4 sm:gap-6 w-full lg:w-auto">
           
           {/* Smart Marks UI Editor */}
-          <div className="flex flex-col relative w-[160px]">
+          <div className="flex flex-col relative w-full sm:w-[170px]">
             <div className="flex justify-between items-end mb-1.5 px-1 opacity-80 h-4">
               <span className="text-[10px] font-black uppercase tracking-widest text-primary-500 drop-shadow-sm">Final Marks</span>
               {hasOverride && !isDirty && (
@@ -241,8 +297,10 @@ const UserSubmissions = ({ userId }) => {
     const { data, error } = await supabase
       .from('submissions')
       .select('*, exams(title)')
-      .eq('user_id', userId);
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
     if (data) setSubmissions(data);
+    if (error) toast(error.message, 'error');
     setLoading(false);
   };
 
@@ -255,21 +313,39 @@ const UserSubmissions = ({ userId }) => {
     else toast(error.message, 'error');
   };
 
-  const [selectedSubmission, setSelectedSubmission] = useState(null);
+  const [breakdownId, setBreakdownId] = useUrlParam('breakdown');
   const [submissionQuestions, setSubmissionQuestions] = useState([]);
   const [detailsLoading, setDetailsLoading] = useState(false);
 
-  const viewDetails = async (sub) => {
-    setSelectedSubmission(sub);
+  const selectedSubmission = React.useMemo(
+    () => (breakdownId ? submissions.find((s) => String(s.id) === String(breakdownId)) || null : null),
+    [submissions, breakdownId]
+  );
+
+  useEffect(() => {
+    if (!selectedSubmission?.exam_id) {
+      setSubmissionQuestions([]);
+      return;
+    }
+    let cancelled = false;
     setDetailsLoading(true);
-    const { data, error } = await supabase
+    supabase
       .from('questions')
       .select('*')
-      .eq('exam_id', sub.exam_id)
-      .order('created_at', { ascending: true });
-    
-    if (data) setSubmissionQuestions(data);
-    setDetailsLoading(false);
+      .eq('exam_id', selectedSubmission.exam_id)
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true })
+      .then(({ data, error }) => {
+        if (cancelled) return;
+        if (data) setSubmissionQuestions(data);
+        if (error) toast(error.message, 'error');
+        setDetailsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [selectedSubmission?.id, selectedSubmission?.exam_id]);
+
+  const viewDetails = (sub) => {
+    setBreakdownId(sub.id);
   };
 
   if (loading) return <p>Loading submissions...</p>;
@@ -290,19 +366,19 @@ const UserSubmissions = ({ userId }) => {
 
       {/* Analysis Modal */}
       {selectedSubmission && (
-        <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto">
-          <div className="bg-[color:var(--premium-bg)] w-full max-w-4xl max-h-[90vh] rounded-2xl overflow-hidden flex flex-col shadow-2xl border" style={{ borderColor: 'var(--glass-border)' }}>
-            <div className="p-6 border-b flex justify-between items-center bg-[color:var(--card-bg)]" style={{ borderColor: 'var(--glass-border)' }}>
-              <div>
-                <h3 className="text-xl font-black text-[color:var(--text-dark)]">{selectedSubmission.exams?.title} - Analysis</h3>
-                <p className="text-sm text-[color:var(--text-light)]">Candidate Score: {selectedSubmission.score} / {selectedSubmission.total_questions * 5}</p>
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-[color:var(--premium-bg)] w-full max-w-6xl max-h-[92dvh] rounded-2xl overflow-hidden flex flex-col shadow-2xl border" style={{ borderColor: 'var(--glass-border)' }}>
+            <div className="p-4 sm:p-6 border-b flex justify-between items-center gap-3 bg-[color:var(--card-bg)]" style={{ borderColor: 'var(--glass-border)' }}>
+              <div className="min-w-0">
+                <h3 className="text-lg sm:text-xl font-black text-[color:var(--text-dark)] truncate">{selectedSubmission.exams?.title} - Analysis</h3>
+                <p className="text-xs sm:text-sm text-[color:var(--text-light)]">Candidate Score: {selectedSubmission.score} / {selectedSubmission.total_questions * 5}</p>
               </div>
-              <button onClick={() => setSelectedSubmission(null)} className="p-2 hover:bg-black/10 rounded-full transition-colors">
+              <button onClick={() => setBreakdownId('')} className="p-2 hover:bg-black/10 rounded-full transition-colors shrink-0">
                 <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12"/></svg>
               </button>
             </div>
             
-            <div className="flex-1 overflow-y-auto p-6 space-y-8 bg-[color:var(--premium-bg)]">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 bg-[color:var(--premium-bg)]">
               {detailsLoading ? (
                 <div className="py-20 flex flex-col items-center justify-center">
                   <div className="w-10 h-10 border-4 border-primary-500 border-t-transparent rounded-full animate-spin mb-4"></div>
@@ -310,21 +386,22 @@ const UserSubmissions = ({ userId }) => {
                 </div>
               ) : (
                 submissionQuestions.map((q, idx) => {
-                  const userAnswerIdx = selectedSubmission.answers[idx];
-                  const isCorrect = userAnswerIdx === q.correct_option;
+                  const userAnswerIdx = resolveSelectedAnswerIndex(selectedSubmission.answers, q, idx);
+                  const correctOptionIdx = normalizeOptionIndex(q.correct_option, q.options);
+                  const isCorrect = isQuestionAnswerCorrect(q, idx, selectedSubmission.answers);
                   
                   return (
-                    <div key={q.id} className="p-6 rounded-2xl border bg-[color:var(--card-bg)]" style={{ borderColor: isCorrect ? 'rgba(16, 185, 129, 0.2)' : 'rgba(239, 68, 68, 0.1)' }}>
-                      <div className="flex items-start gap-4 mb-4">
+                    <div key={q.id} className="p-4 sm:p-6 rounded-2xl border bg-[color:var(--card-bg)]" style={{ borderColor: isCorrect ? 'rgba(16, 185, 129, 0.2)' : 'rgba(239, 68, 68, 0.1)' }}>
+                      <div className="flex items-start gap-3 sm:gap-4 mb-4">
                         <span className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 font-black text-sm ${isCorrect ? 'bg-emerald-500/10 text-emerald-500' : 'bg-rose-500/10 text-rose-500'}`}>
                           {idx + 1}
                         </span>
-                        <div className="flex-1">
-                          <p className="text-lg font-bold text-[color:var(--text-dark)] mb-4">{q.question_text}</p>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-base sm:text-lg font-bold text-[color:var(--text-dark)] mb-4 break-words">{q.question_text}</p>
                           
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                            {q.options.map((opt, optIdx) => {
-                              const isCorrectOption = optIdx === q.correct_option;
+                            {(q.options || []).map((opt, optIdx) => {
+                              const isCorrectOption = optIdx === correctOptionIdx;
                               const isUserAnswer = optIdx === userAnswerIdx;
                               
                               let borderClass = 'border-transparent';
@@ -334,16 +411,16 @@ const UserSubmissions = ({ userId }) => {
                               if (isCorrectOption) {
                                 borderClass = 'border-emerald-500/50';
                                 bgClass = 'bg-emerald-500/10';
-                                icon = <svg className="text-emerald-500" width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"/></svg>;
+                                icon = <svg className="text-emerald-500 shrink-0" width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"/></svg>;
                               } else if (isUserAnswer && !isCorrect) {
                                 borderClass = 'border-rose-500/50';
                                 bgClass = 'bg-rose-500/10';
-                                icon = <svg className="text-rose-500" width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"/></svg>;
+                                icon = <svg className="text-rose-500 shrink-0" width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z"/></svg>;
                               }
 
                               return (
                                 <div key={optIdx} className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${borderClass} ${bgClass}`}>
-                                  <span className="text-sm font-medium text-[color:var(--text-dark)]">{opt}</span>
+                                  <span className="text-sm font-medium text-[color:var(--text-dark)] break-words">{opt}</span>
                                   {icon}
                                 </div>
                               );

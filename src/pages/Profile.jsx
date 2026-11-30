@@ -2,13 +2,13 @@ import React from 'react';
 
 const Profile = ({ profile }) => {
   return (
-    <div className="min-h-[calc(100vh-80px)] relative overflow-hidden font-sans flex items-center justify-center p-6 selection:bg-[#A51C30]/10">
+    <div className="min-h-[calc(100dvh-80px)] relative overflow-x-hidden font-sans flex items-center justify-center p-4 sm:p-6 selection:bg-[#A51C30]/10">
       {/* Background Ambience - Harvard Crimson & Gold */}
       <div className="absolute top-1/4 -left-12 w-[35rem] h-[35rem] bg-[#A51C30]/5 rounded-full blur-[160px] animate-blob pointer-events-none"></div>
       <div className="absolute bottom-1/4 -right-12 w-[35rem] h-[35rem] bg-[#C49619]/5 rounded-full blur-[160px] animate-blob animation-delay-4000 pointer-events-none"></div>
 
-      <div className="relative z-10 w-full max-w-2xl animate-slide-up">
-        <div className="bg-white p-12 md:p-20 flex flex-col items-center text-center rounded-[4rem] shadow-2xl border border-slate-100 border-t-8 border-t-[#A51C30]">
+      <div className="relative z-10 w-full max-w-4xl animate-slide-up">
+        <div className="bg-white p-6 sm:p-10 md:p-14 flex flex-col items-center text-center rounded-[2.5rem] sm:rounded-[3.5rem] shadow-2xl border border-slate-100 border-t-8 border-t-[#A51C30]">
           {/* Avatar Section */}
           <div className="relative mb-10 group">
             <div className="absolute -inset-4 bg-gradient-to-tr from-[#A51C30] to-[#C49619] rounded-[2.5rem] blur-xl opacity-20 group-hover:opacity-40 transition-opacity duration-700"></div>

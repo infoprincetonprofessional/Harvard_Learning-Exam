@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useNavigate, useLocation, useParams } from 'react-router-dom';
 import Header from './components/common/Header';
 import AdminDashboard from './components/admin/AdminDashboard';
+import ManageQuestions from './components/admin/ManageQuestions';
 import CandidateDashboard from './components/candidate/CandidateDashboard';
 import ExamPortal from './components/candidate/ExamPortal';
 import Login from './pages/Login';
@@ -17,13 +18,128 @@ import ResetPassword from './pages/ResetPassword';
 import Admission from './pages/Admission';
 import supabase from './utils/supabase';
 import { useToast } from './components/common/AlertProvider';
+import { normalizeExamTitle } from './utils/examScoring';
 import './index.css';
+
+function useResolvedExam(examId, exams) {
+  const [fetchedResult, setFetchedResult] = useState({ examId: null, exam: null });
+
+  const matchedExam = React.useMemo(
+    () => (Array.isArray(exams) ? exams.find((e) => String(e.id) === String(examId)) : null),
+    [exams, examId]
+  );
+
+  useEffect(() => {
+    if (matchedExam || !examId) return;
+    let cancelled = false;
+    supabase
+      .from('exams')
+      .select('*')
+      .eq('id', examId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!cancelled) {
+          setFetchedResult({ examId, exam: data || null });
+        }
+      });
+    return () => { cancelled = true; };
+  }, [examId, matchedExam]);
+
+  const resolving = !matchedExam && !!examId && fetchedResult.examId !== examId;
+  const resolvedExam = matchedExam || (fetchedResult.examId === examId ? fetchedResult.exam : null);
+  return { exam: resolvedExam, resolving };
+}
+
+function ManageQuestionsRoute({ exams, onRefresh }) {
+  const { examId } = useParams();
+  const navigate = useNavigate();
+  const { exam, resolving } = useResolvedExam(examId, exams);
+
+  if (resolving) {
+    return (
+      <div className="min-h-[60dvh] flex items-center justify-center">
+        <div className="w-12 h-12 border-4 border-[#A51C30] border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!exam) {
+    return (
+      <div className="min-h-[60dvh] flex flex-col items-center justify-center gap-4 px-4 text-center">
+        <h2 className="text-2xl font-black text-[#1e293b] font-serif">Examination Not Found</h2>
+        <button
+          type="button"
+          onClick={() => navigate('/admin/exams')}
+          className="btn-premium !py-3 !px-6"
+        >
+          Back to Exams
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <ManageQuestions
+      exam={exam}
+      onBack={() => {
+        onRefresh?.();
+        navigate('/admin/exams');
+      }}
+    />
+  );
+}
+
+function ExamPortalRoute({ exams, submitSignal, exitSignal, user, profile, onResetSignals }) {
+  const { examId } = useParams();
+  const navigate = useNavigate();
+  const { exam, resolving } = useResolvedExam(examId, exams);
+
+  if (resolving) {
+    return (
+      <div className="min-h-[60dvh] flex items-center justify-center">
+        <div className="w-12 h-12 border-4 border-[#A51C30] border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
+
+  if (!exam) {
+    return (
+      <div className="min-h-[60dvh] flex flex-col items-center justify-center gap-4 px-4 text-center">
+        <h2 className="text-2xl font-black text-[#1e293b] font-serif">Assessment Not Found</h2>
+        <button
+          type="button"
+          onClick={() => {
+            onResetSignals?.();
+            navigate('/');
+          }}
+          className="btn-premium !py-3 !px-6"
+        >
+          Back to Dashboard
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <ExamPortal
+      key={exam.id}
+      exam={exam}
+      onFinish={() => {
+        onResetSignals?.();
+        navigate('/');
+      }}
+      submitSignal={submitSignal}
+      exitSignal={exitSignal}
+      user={user}
+      profile={profile}
+    />
+  );
+}
 
 function App() {
   const [user, setUser] = useState(null);
   const [profile, setProfile] = useState(null);
   const [exams, setExams] = useState([]);
-  const [activeExam, setActiveExam] = useState(null);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
   const location = useLocation();
@@ -158,15 +274,41 @@ function App() {
 
   const addExam = async (newExam) => {
     try {
+      const trimmedTitle = String(newExam?.title || '').trim();
+      const normalizedTarget = normalizeExamTitle(trimmedTitle);
+      if (!trimmedTitle) {
+        toast('Please enter an exam title.', 'warning');
+        return false;
+      }
+
+      // Check both local state and live database to block duplicate exam names
+      const localDup = exams.some((ex) => normalizeExamTitle(ex.title) === normalizedTarget);
+      if (localDup) {
+        toast(`An exam named "${trimmedTitle}" already exists. Please use a unique exam title.`, 'warning');
+        return false;
+      }
+
+      const { data: existingExams, error: lookupError } = await supabase
+        .from('exams')
+        .select('id, title');
+      if (!lookupError && Array.isArray(existingExams)) {
+        const dbDup = existingExams.some((ex) => normalizeExamTitle(ex.title) === normalizedTarget);
+        if (dbDup) {
+          toast(`An exam named "${trimmedTitle}" already exists. Please use a unique exam title.`, 'warning');
+          fetchExams();
+          return false;
+        }
+      }
+
       const { data, error } = await supabase
         .from('exams')
-        .insert([newExam])
+        .insert([{ ...newExam, title: trimmedTitle }])
         .select();
       
       if (error) {
         console.error('Add Exam Error:', error);
         toast(`Error creating exam: ${error.message}`, 'error');
-        return;
+        return false;
       }
 
       if (data && data.length > 0) {
@@ -174,10 +316,13 @@ function App() {
         // Optimistically prepend newly created exam at the very top of the list
         setExams((prev) => [data[0], ...prev.filter((e) => e.id !== data[0].id)]);
         fetchExams();
+        return true;
       }
+      return false;
     } catch (err) {
       console.error('Add Exam Exception:', err);
       toast('Failed to reach the database. Please try again.', 'error');
+      return false;
     }
   };
 
@@ -186,14 +331,17 @@ function App() {
       const { error } = await supabase.from('exams').delete().eq('id', id);
       if (error) {
         toast(`Error deleting exam: ${error.message}`, 'error');
+        return false;
       } else {
         toast('Exam session deleted permanently', 'success');
         setExams((prev) => prev.filter((e) => e.id !== id));
         fetchExams();
+        return true;
       }
     } catch (err) {
       console.error('Delete Exam Exception:', err);
       toast('Failed to delete exam. Connection issue.', 'error');
+      return false;
     }
   };
 
@@ -209,6 +357,11 @@ function App() {
   const [submitSignal, setSubmitSignal] = useState(0);
   const [exitSignal, setExitSignal] = useState(0);
 
+  const resetExamSignals = () => {
+    setSubmitSignal(0);
+    setExitSignal(0);
+  };
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', 'light');
     localStorage.setItem('theme', 'light');
@@ -219,20 +372,23 @@ function App() {
                        location.pathname === '/complete-profile' || 
                        location.pathname === '/master-recovery' || 
                        location.pathname === '/reset-password';
+  const isExamRoute = location.pathname.startsWith('/exam/');
+  const isExamQuestionsRoute = /^\/exam\/[^/]+\/questions/.test(location.pathname);
 
   if (loading) return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-950 text-white font-sans">
+    <div className="min-h-screen min-h-[100dvh] flex items-center justify-center bg-slate-950 text-white font-sans">
       <div className="w-12 h-12 border-4 border-primary-500 border-t-transparent rounded-full animate-spin"></div>
     </div>
   );
 
   return (
-    <div className="premium-container relative min-h-screen">
+    <div className="premium-container relative min-h-screen min-h-[100dvh]">
       {!isLoginRoute && (
         <Header 
           isAdmin={profile?.role === 'admin'} 
           isCandidate={profile?.role === 'candidate'}
-          isExamActive={!!activeExam}
+          isExamActive={isExamRoute}
+          isExamSession={isExamQuestionsRoute}
           onLogout={handleLogout}
           onSubmitExam={() => setSubmitSignal(prev => prev + 1)}
           onExitExam={() => setExitSignal(prev => prev + 1)}
@@ -250,7 +406,7 @@ function App() {
                   <button onClick={handleLogout} className="bg-white/10 hover:bg-white/20 text-white px-8 py-3 rounded-full font-bold transition-all">Back to Login</button>
                 </div>
               ) : (
-                profile?.role === 'admin' ? <Navigate to="/admin" /> : <Navigate to="/" />
+                profile?.role === 'admin' ? <Navigate to="/admin/admissions" /> : <Navigate to="/" />
               )
             ) : <Login onLoginSuccess={checkAuth} />
           } />
@@ -258,25 +414,50 @@ function App() {
           <Route path="/" element={
             !user ? <Navigate to="/login" /> :
             profile?.role === 'candidate' ? (
-              activeExam ? (
-                <ExamPortal 
-                  exam={activeExam} 
-                  onFinish={() => setActiveExam(null)} 
-                  submitSignal={submitSignal}
-                  exitSignal={exitSignal}
-                  user={user}
-                  profile={profile}
-                />
-              ) : (
-                <CandidateDashboard exams={exams} onStartExam={setActiveExam} profile={profile} user={user} />
-              )
-            ) : profile?.role === 'admin' ? <Navigate to="/admin" /> : (
+              <CandidateDashboard
+                exams={exams}
+                onStartExam={(exam) => {
+                  resetExamSignals();
+                  navigate(`/exam/${exam.id}`);
+                }}
+                profile={profile}
+                user={user}
+              />
+            ) : profile?.role === 'admin' ? <Navigate to="/admin/admissions" /> : (
               <div className="flex flex-col items-center justify-center min-h-[80vh] gap-6 text-center px-4 animate-fade-in">
                 <h2 className="text-4xl font-black text-red-500 tracking-tight">Identity Mismatch</h2>
                 <p className="text-slate-400 max-w-md">We found your account but your profile details are missing or corrupted.</p>
                 <button onClick={handleLogout} className="bg-white/10 hover:bg-white/20 text-white px-8 py-3 rounded-full font-bold transition-all">Sign Out & Retry</button>
               </div>
             )
+          } />
+
+          <Route path="/exam/:examId" element={
+            !user ? <Navigate to="/login" /> :
+            profile?.role === 'candidate' ? (
+              <ExamPortalRoute
+                exams={exams}
+                submitSignal={submitSignal}
+                exitSignal={exitSignal}
+                user={user}
+                profile={profile}
+                onResetSignals={resetExamSignals}
+              />
+            ) : <Navigate to="/admin/admissions" />
+          } />
+
+          <Route path="/exam/:examId/questions" element={
+            !user ? <Navigate to="/login" /> :
+            profile?.role === 'candidate' ? (
+              <ExamPortalRoute
+                exams={exams}
+                submitSignal={submitSignal}
+                exitSignal={exitSignal}
+                user={user}
+                profile={profile}
+                onResetSignals={resetExamSignals}
+              />
+            ) : <Navigate to="/admin/admissions" />
           } />
 
           <Route path="/complete-profile" element={
@@ -299,6 +480,30 @@ function App() {
           <Route path="/admin/admissions" element={
             profile?.role === 'admin' ? (
               <AdminDashboard user={user} profile={profile} exams={exams} addExam={addExam} deleteExam={deleteExam} onRefresh={fetchExams} defaultTab="admissions" />
+            ) : <Navigate to="/login" />
+          } />
+
+          <Route path="/admin/exams" element={
+            profile?.role === 'admin' ? (
+              <AdminDashboard user={user} profile={profile} exams={exams} addExam={addExam} deleteExam={deleteExam} onRefresh={fetchExams} defaultTab="exams" />
+            ) : <Navigate to="/login" />
+          } />
+
+          <Route path="/admin/exams/:examId/questions" element={
+            profile?.role === 'admin' ? (
+              <ManageQuestionsRoute exams={exams} onRefresh={fetchExams} />
+            ) : <Navigate to="/login" />
+          } />
+
+          <Route path="/admin/records" element={
+            profile?.role === 'admin' ? (
+              <AdminDashboard user={user} profile={profile} exams={exams} addExam={addExam} deleteExam={deleteExam} onRefresh={fetchExams} defaultTab="candidates" />
+            ) : <Navigate to="/login" />
+          } />
+
+          <Route path="/admin/registry" element={
+            profile?.role === 'admin' ? (
+              <AdminDashboard user={user} profile={profile} exams={exams} addExam={addExam} deleteExam={deleteExam} onRefresh={fetchExams} defaultTab="staff" />
             ) : <Navigate to="/login" />
           } />
 

@@ -6,6 +6,7 @@ import UserSubmissions from '../../components/admin/UserSubmissions';
 import CreateUser from '../../components/admin/CreateUser';
 import CandidateInspection from '../../components/admin/CandidateInspection';
 import { useConfirm, useToast } from '../../components/common/AlertProvider';
+import { useUrlParam } from '../../utils/useUrlParam';
 
 function UserAvatarBadge({ user }) {
   const [imgError, setImgError] = useState(false);
@@ -73,14 +74,21 @@ const Users = ({ user, profile: activeProfile }) => {
   const [exams, setExams] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
-  const [selectedUser, setSelectedUser] = useState(null);
+  const [selectedUserId, setSelectedUserId] = useUrlParam('user');
   const [docViewUrl, setDocViewUrl] = useState(null);
   const [docViewLabel, setDocViewLabel] = useState('');
-  const [activeTab, setActiveTab] = useState('candidates');
+  const [activeTab, setActiveTab] = useUrlParam('tab', 'candidates');
   const [roleSearchQuery, setRoleSearchQuery] = useState('');
   const [togglingId, setTogglingId] = useState(null);
-  const [showCreateAdmin, setShowCreateAdmin] = useState(false);
+  const [createAdminParam, setCreateAdminParam] = useUrlParam('createAdmin');
+  const showCreateAdmin = createAdminParam === '1';
+  const setShowCreateAdmin = (open) => setCreateAdminParam(open ? '1' : '');
   const navigate = useNavigate();
+
+  const selectedUser = React.useMemo(
+    () => (selectedUserId ? users.find((u) => String(u.id) === String(selectedUserId)) || null : null),
+    [users, selectedUserId]
+  );
 
   const isSuperAdmin = user?.email === 'support@harvardlearning.in' || 
                        user?.email === 'kabirhaldar4444@gmail.com' ||
@@ -255,7 +263,6 @@ const Users = ({ user, profile: activeProfile }) => {
 
     // Optimistic Update
     const updated = { ...selectedUser, allotted_exam_ids: newExams };
-    setSelectedUser(updated);
     setUsers(prev => prev.map(u => u.id === selectedUser.id ? updated : u));
 
     // Direct update to profiles
@@ -276,7 +283,6 @@ const Users = ({ user, profile: activeProfile }) => {
         toast('Error updating assignments: ' + (error.message || rpcError.message), 'error');
         // Rollback
         const rollback = { ...selectedUser, allotted_exam_ids: currentExams };
-        setSelectedUser(rollback);
         setUsers(prev => prev.map(u => u.id === selectedUser.id ? rollback : u));
         return;
       }
@@ -299,12 +305,12 @@ const Users = ({ user, profile: activeProfile }) => {
   );
 
   return (
-    <div className="min-h-screen relative overflow-hidden font-sans selection:bg-[#A51C30]/10 pt-10">
+    <div className="min-h-screen min-h-[100dvh] relative overflow-x-hidden font-sans selection:bg-[#A51C30]/10 pt-6 sm:pt-10">
       {/* Background Ambience - Crimson & Gold */}
       <div className="absolute top-0 -left-4 w-96 h-96 bg-[#A51C30]/5 rounded-full blur-[128px] animate-blob pointer-events-none"></div>
       <div className="absolute bottom-0 -right-4 w-96 h-96 bg-[#C49619]/5 rounded-full blur-[128px] animate-blob animation-delay-2000 pointer-events-none"></div>
 
-      <div className="relative z-10 max-w-7xl mx-auto px-6 py-12">
+      <div className="relative z-10 w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-10">
 
         {/* ── PAGE HEADER ── */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-8 mb-12 animate-fade-in border-b border-slate-200 pb-10">
@@ -379,7 +385,7 @@ const Users = ({ user, profile: activeProfile }) => {
               ))}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 lg:gap-8">
               {loading ? (
                 <div className="col-span-full py-24 text-center">
                   <div className="w-16 h-16 border-4 border-[#A51C30] border-t-transparent rounded-full animate-spin mx-auto mb-6"></div>
@@ -425,7 +431,7 @@ const Users = ({ user, profile: activeProfile }) => {
                     <div className="flex items-center justify-between pt-8 border-t border-slate-100 mt-auto">
                       <div className="flex gap-3">
                         <button
-                          onClick={() => setSelectedUser(u)}
+                          onClick={() => setSelectedUserId(u.id)}
                           className="w-11 h-11 rounded-[1rem] bg-slate-50 hover:bg-[#A51C30] hover:text-white text-slate-400 transition-all duration-500 flex items-center justify-center shadow-sm"
                           title="View Records"
                         >
@@ -612,7 +618,7 @@ const Users = ({ user, profile: activeProfile }) => {
           candidate={selectedUser} 
           exams={exams} 
           onToggleExam={handleToggleExam} 
-          onClose={() => setSelectedUser(null)} 
+          onClose={() => setSelectedUserId('')} 
           isSuperAdmin={isSuperAdmin}
         />
       )}

@@ -212,38 +212,38 @@ const TermsAndConditions = () => {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 py-12 px-4 sm:px-6 lg:px-8 font-sans">
-      <div className="max-w-4xl mx-auto">
-        <div className="bg-white shadow-xl rounded-[2.5rem] overflow-hidden border border-slate-200">
-          <div className="bg-primary-600 px-8 py-10 text-white relative overflow-hidden">
+    <div className="min-h-screen min-h-[100dvh] bg-slate-50 py-6 sm:py-10 px-4 sm:px-6 lg:px-10 font-sans">
+      <div className="w-full max-w-6xl mx-auto">
+        <div className="bg-white shadow-xl rounded-3xl sm:rounded-[2.5rem] overflow-hidden border border-slate-200">
+          <div className="bg-primary-600 px-6 sm:px-8 py-8 sm:py-10 text-white relative overflow-hidden">
              <div className="absolute top-0 right-0 w-64 h-64 bg-white/10 rounded-full -mr-32 -mt-32 blur-3xl pointer-events-none"></div>
              <button 
               onClick={() => navigate(-1)} 
-              className="absolute top-8 left-8 p-2 rounded-full bg-white/10 hover:bg-white/20 transition-colors"
+              className="absolute top-6 left-4 sm:top-8 sm:left-8 p-2 rounded-full bg-white/10 hover:bg-white/20 transition-colors"
             >
               <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
               </svg>
             </button>
-            <div className="text-center">
-              <h1 className="text-4xl font-black tracking-tight uppercase">Legal Documents</h1>
+            <div className="text-center px-8">
+              <h1 className="text-2xl sm:text-4xl font-black tracking-tight uppercase">Legal Documents</h1>
               <p className="mt-2 text-primary-100 font-bold uppercase tracking-widest text-xs opacity-80">Harvard Learning Information Center</p>
             </div>
           </div>
 
-          <div className="p-8 md:p-12 space-y-16">
+          <div className="p-5 sm:p-8 md:p-12 space-y-12 sm:space-y-16">
             {sections.map((section) => (
               <div key={section.id} id={`section-${section.id}`} className="scroll-mt-10">
-                <div className="flex items-center gap-4 mb-8">
-                  <span className="flex-shrink-0 w-12 h-12 bg-slate-900 text-white rounded-2xl flex items-center justify-center font-black text-xl">
+                <div className="flex items-center gap-3 sm:gap-4 mb-6 sm:mb-8">
+                  <span className="flex-shrink-0 w-10 h-10 sm:w-12 sm:h-12 bg-slate-900 text-white rounded-2xl flex items-center justify-center font-black text-lg sm:text-xl">
                     {section.id}
                   </span>
-                  <h2 className="text-2xl font-black text-slate-900 uppercase tracking-tight">
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900 uppercase tracking-tight">
                     {section.title}
                   </h2>
                 </div>
 
-                <div className="space-y-8 ml-16">
+                <div className="space-y-6 sm:space-y-8 ml-0 sm:ml-16">
                   {section.content.map((item, idx) => (
                     <div key={idx} className="space-y-3">
                       <h3 className="text-sm font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">

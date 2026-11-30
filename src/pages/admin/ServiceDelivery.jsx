@@ -6,6 +6,7 @@ import {
   mapProfileToCandidate 
 } from '../../utils/serviceDeliveryData';
 import { useToast } from '../../components/common/AlertProvider';
+import { useUrlParam } from '../../utils/useUrlParam';
 
 const ServiceDelivery = ({ user, profile }) => {
   const navigate = useNavigate();
@@ -15,7 +16,7 @@ const ServiceDelivery = ({ user, profile }) => {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'COMPLETED' | 'IN_PROGRESS'
-  const [selectedCandidateId, setSelectedCandidateId] = useState(null);
+  const [selectedCandidateId, setSelectedCandidateId] = useUrlParam('candidate');
 
   // Fetch real candidate profiles from Supabase and subscribe to realtime updates
   useEffect(() => {
@@ -104,12 +105,12 @@ const ServiceDelivery = ({ user, profile }) => {
   }, [candidates, searchQuery, statusFilter]);
 
   return (
-    <div className="min-h-[calc(100vh-96px)] bg-[#fbfbfe] text-slate-800 relative overflow-hidden font-sans pb-24">
+    <div className="min-h-[calc(100dvh-96px)] bg-[#fbfbfe] text-slate-800 relative overflow-x-hidden font-sans pb-24">
       {/* Harvard Crimson & Gold Ambience */}
       <div className="absolute top-0 -left-20 w-[35rem] h-[35rem] bg-[#A51C30]/5 rounded-full blur-[140px] pointer-events-none"></div>
       <div className="absolute top-1/3 -right-20 w-[35rem] h-[35rem] bg-[#C49619]/5 rounded-full blur-[140px] pointer-events-none"></div>
 
-      <div className="max-w-7xl mx-auto px-6 md:px-12 py-10 relative z-10">
+      <div className="w-full max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-10 relative z-10">
         
         {/* ============================================================ */}
         {/* VIEW 1: LIVE STEPPER VIEW (Exact Match to Screenshot 4)      */}

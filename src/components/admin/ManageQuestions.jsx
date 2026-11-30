@@ -2,6 +2,113 @@ import React, { useState, useEffect } from 'react';
 import supabase from '../../utils/supabase';
 import * as XLSX from 'xlsx';
 import { useToast, useConfirm } from '../common/AlertProvider';
+import { normalizeOptionIndex } from '../../utils/examScoring';
+import { useUrlParam } from '../../utils/useUrlParam';
+
+const DEMO_QUESTION_TXT = `======================================================================
+HARVARD LEARNING EXAM PORTAL - CHATGPT / AI QUESTION FORMAT DEMO
+======================================================================
+HOW TO USE WITH CHATGPT OR ANY AI AGENT:
+1. Copy this entire file or upload it to ChatGPT / Claude / Gemini.
+2. Ask: "Generate [NUMBER] multiple-choice questions on [YOUR TOPIC] using the EXACT same JSON array format shown below."
+3. Copy ONLY the JSON array output and paste it into Direct Code Injection.
+
+FIELD RULES:
+- "question"      : Question text (string, required)
+- "options"       : Array of exactly 4 answer strings [Option A, Option B, Option C, Option D]
+- "correctOption" : 0-based index of the correct answer -> 0 = A, 1 = B, 2 = C, 3 = D
+                    (Note: "A"-"D" letters or 1-4 numbering are also auto-detected, but 0-3 is recommended)
+- "explanation"   : Brief explanation of why the answer is correct (optional string)
+======================================================================
+
+[
+  {
+    "question": "Which governance process ensures that program benefits are sustained after transition to operations?",
+    "options": [
+      "Program Initiation",
+      "Benefits Sustainment",
+      "Risk Identification",
+      "Vendor Solicitation"
+    ],
+    "correctOption": 1,
+    "explanation": "Benefits Sustainment transfers ongoing realization accountability to operational owners after program closure."
+  },
+  {
+    "question": "In Quality Management, which tool plots causes sorted from most frequent to least frequent alongside a cumulative percentage line?",
+    "options": [
+      "Control Chart",
+      "Scatter Diagram",
+      "Pareto Chart",
+      "Affinity Diagram"
+    ],
+    "correctOption": 2,
+    "explanation": "A Pareto Chart combines bars in descending frequency with a cumulative percentage curve based on the 80/20 principle."
+  },
+  {
+    "question": "What is the primary purpose of an information security risk assessment?",
+    "options": [
+      "Identify threats, vulnerabilities, and business impact to prioritize controls",
+      "Eliminate all organizational budgets for IT",
+      "Replace Disaster Recovery Testing",
+      "Publish confidential incident logs publicly"
+    ],
+    "correctOption": 0,
+    "explanation": "Risk assessments quantify likelihood and business impact so security investments focus on the highest-priority risks."
+  }
+]
+`;
+
+function parseJsonQuestionItems(rawInput) {
+  let rawText = String(rawInput || '').trim();
+  if (!rawText) return [];
+
+  // Extract fenced code block content if markdown fences are included
+  const fenceMatch = rawText.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fenceMatch && fenceMatch[1]) {
+    rawText = fenceMatch[1].trim();
+  }
+
+  // Handle outer escaped string wrapper if copied as a JSON string literal
+  if (rawText.startsWith('"') && rawText.endsWith('"') && (rawText.includes('\\"') || rawText.includes('{'))) {
+    try {
+      const unquoted = JSON.parse(rawText);
+      if (typeof unquoted === 'string') rawText = unquoted.trim();
+    } catch {
+      // ignore
+    }
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (firstErr) {
+    // Fallback: extract embedded JSON array [...] or object {...} from prompt/prose text
+    const firstBracket = rawText.indexOf('[');
+    const lastBracket = rawText.lastIndexOf(']');
+    if (firstBracket !== -1 && lastBracket > firstBracket) {
+      parsed = JSON.parse(rawText.slice(firstBracket, lastBracket + 1));
+    } else {
+      throw firstErr;
+    }
+  }
+
+  if (typeof parsed === 'string') {
+    parsed = JSON.parse(parsed);
+  }
+
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === 'object') {
+    if (Array.isArray(parsed.data)) return parsed.data;
+    if (Array.isArray(parsed.questions)) return parsed.questions;
+    if (Array.isArray(parsed.items)) return parsed.items;
+    if (Array.isArray(parsed.mcqs)) return parsed.mcqs;
+    if (Array.isArray(parsed.quiz)) return parsed.quiz;
+    if (Array.isArray(parsed.records)) return parsed.records;
+    const arrayProperty = Object.values(parsed).find((v) => Array.isArray(v));
+    return arrayProperty || [parsed];
+  }
+  return [parsed];
+}
 
 const ManageQuestions = ({ exam, onBack }) => {
   const toast = useToast();
@@ -15,7 +122,9 @@ const ManageQuestions = ({ exam, onBack }) => {
     explanation: ''
   });
   const [isUploading, setIsUploading] = useState(false);
-  const [showJsonModal, setShowJsonModal] = useState(false);
+  const [jsonModalParam, setJsonModalParam] = useUrlParam('json');
+  const showJsonModal = jsonModalParam === '1';
+  const setShowJsonModal = (open) => setJsonModalParam(open ? '1' : '');
   const [jsonInput, setJsonInput] = useState('');
   const [isDeletingAll, setIsDeletingAll] = useState(false);
 
@@ -29,9 +138,11 @@ const ManageQuestions = ({ exam, onBack }) => {
       .from('questions')
       .select('*')
       .eq('exam_id', exam.id)
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true });
     
     if (data) setQuestions(data);
+    if (error) toast('Failed to load questions: ' + error.message, 'error');
     setLoading(false);
   };
 
@@ -149,39 +260,25 @@ const ManageQuestions = ({ exam, onBack }) => {
   const detectedQuestionCount = React.useMemo(() => {
     if (!jsonInput.trim()) return 0;
     try {
-      let rawText = jsonInput.trim();
-      if (rawText.startsWith('```')) {
-        rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-      }
-      if (rawText.startsWith('"') && rawText.endsWith('"') && (rawText.includes('\\"') || rawText.includes('{'))) {
-        try {
-          const unquoted = JSON.parse(rawText);
-          if (typeof unquoted === 'string') rawText = unquoted;
-        } catch {}
-      }
-      let parsed = JSON.parse(rawText);
-      if (typeof parsed === 'string') parsed = JSON.parse(parsed);
-
-      let items = [];
-      if (Array.isArray(parsed)) {
-        items = parsed;
-      } else if (parsed && typeof parsed === 'object') {
-        if (Array.isArray(parsed.data)) items = parsed.data;
-        else if (Array.isArray(parsed.questions)) items = parsed.questions;
-        else if (Array.isArray(parsed.items)) items = parsed.items;
-        else if (Array.isArray(parsed.mcqs)) items = parsed.mcqs;
-        else if (Array.isArray(parsed.quiz)) items = parsed.quiz;
-        else if (Array.isArray(parsed.records)) items = parsed.records;
-        else {
-          const arr = Object.values(parsed).find(v => Array.isArray(v));
-          items = arr || [parsed];
-        }
-      }
+      const items = parseJsonQuestionItems(jsonInput);
       return items.filter(it => it && (it.question || it.question_text || it.text)).length;
     } catch {
       return 0;
     }
   }, [jsonInput]);
+
+  const handleDownloadDemoTxt = () => {
+    const blob = new Blob([DEMO_QUESTION_TXT], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'harvard_questions_demo.txt';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    toast('Demo format file (harvard_questions_demo.txt) downloaded!', 'success');
+  };
 
   const handleExcelUpload = async (e) => {
     const file = e.target.files[0];
@@ -321,58 +418,31 @@ const ManageQuestions = ({ exam, onBack }) => {
         return;
       }
 
-      let rawText = jsonInput.trim();
-      // Strip markdown code block wrapper if present (e.g. ```json ... ```)
-      if (rawText.startsWith('```')) {
-        rawText = rawText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-      }
-      // Handle outer escaped string wrapper if user copied as a string literal
-      if (rawText.startsWith('"') && rawText.endsWith('"') && (rawText.includes('\\"') || rawText.includes('{'))) {
-        try {
-          const unquoted = JSON.parse(rawText);
-          if (typeof unquoted === 'string') rawText = unquoted;
-        } catch {
-          // ignore
-        }
-      }
-
-      let parsed;
+      let items = [];
       try {
-        parsed = JSON.parse(rawText);
-        if (typeof parsed === 'string') {
-          parsed = JSON.parse(parsed);
-        }
+        items = parseJsonQuestionItems(jsonInput);
       } catch (e) {
         throw new Error('Invalid JSON format: ' + e.message);
       }
 
-      // Smart array detection: unwraps nested arrays like { data: [...] }, { questions: [...] }, etc.
-      let items = [];
-      if (Array.isArray(parsed)) {
-        items = parsed;
-      } else if (parsed && typeof parsed === 'object') {
-        if (Array.isArray(parsed.data)) {
-          items = parsed.data;
-        } else if (Array.isArray(parsed.questions)) {
-          items = parsed.questions;
-        } else if (Array.isArray(parsed.items)) {
-          items = parsed.items;
-        } else if (Array.isArray(parsed.mcqs)) {
-          items = parsed.mcqs;
-        } else if (Array.isArray(parsed.quiz)) {
-          items = parsed.quiz;
-        } else if (Array.isArray(parsed.records)) {
-          items = parsed.records;
-        } else {
-          const arrayProperty = Object.values(parsed).find(v => Array.isArray(v));
-          items = arrayProperty || [parsed];
-        }
-      } else {
-        items = [parsed];
-      }
-
       let successCount = 0;
       let skipCount = 0;
+
+      const extractRawAnswer = (item) => {
+        if (!item || typeof item !== 'object') return undefined;
+        return item.correctOption !== undefined ? item.correctOption :
+          item.correct_option !== undefined ? item.correct_option :
+          item.correctAnswer !== undefined ? item.correctAnswer :
+          item.correct_answer !== undefined ? item.correct_answer :
+          item.right_answer !== undefined ? item.right_answer :
+          item.answer !== undefined ? item.answer : item.ans;
+      };
+
+      // Detect whether numeric answers in this batch are 0-indexed (0..3) or 1-indexed (1..4)
+      const batchUsesZeroIndex = items.some((item) => {
+        const raw = extractRawAnswer(item);
+        return raw === 0 || String(raw).trim() === '0';
+      });
 
       const questionsToInsert = items.map((item) => {
         // Smart mapping logic
@@ -400,25 +470,33 @@ const ManageQuestions = ({ exam, onBack }) => {
 
         // Correct option detection
         let correctIdx = 0;
-        const rawAns = item.correctOption !== undefined ? item.correctOption : 
-                     (item.correct_option !== undefined ? item.correct_option : 
-                     (item.answer !== undefined ? item.answer : item.ans));
+        const rawAns = extractRawAnswer(item);
 
-        if (rawAns !== undefined && rawAns !== null) {
+        if (rawAns !== undefined && rawAns !== null && rawAns !== '') {
           const cleanAns = String(rawAns).trim();
           const upperAns = cleanAns.toUpperCase();
 
-          if (['A', '1'].includes(upperAns)) correctIdx = 0;
-          else if (['B', '2'].includes(upperAns)) correctIdx = 1;
-          else if (['C', '3'].includes(upperAns)) correctIdx = 2;
-          else if (['D', '4'].includes(upperAns)) correctIdx = 3;
-          else if (!isNaN(parseInt(cleanAns))) {
-            correctIdx = parseInt(cleanAns);
-            // Handle 1-indexed vs 0-indexed
-            if (correctIdx >= 1 && correctIdx <= 4) correctIdx -= 1;
+          if (/^\d+$/.test(cleanAns)) {
+            const num = parseInt(cleanAns, 10);
+            if (batchUsesZeroIndex) {
+              correctIdx = Math.min(Math.max(num, 0), 3);
+            } else if (num >= 1 && num <= 4) {
+              correctIdx = num - 1;
+            } else {
+              correctIdx = Math.min(Math.max(num, 0), 3);
+            }
+          } else if (['A', 'B', 'C', 'D'].includes(upperAns)) {
+            correctIdx = ['A', 'B', 'C', 'D'].indexOf(upperAns);
           } else {
-            const matchIdx = options.findIndex(opt => opt.toLowerCase() === cleanAns.toLowerCase());
-            correctIdx = matchIdx !== -1 ? matchIdx : 0;
+            const normalized = normalizeOptionIndex(cleanAns, options);
+            if (normalized !== null && normalized >= 0 && normalized < options.length) {
+              correctIdx = normalized;
+            } else {
+              const softMatchIdx = options.findIndex(
+                (opt) => opt && (opt.toLowerCase().includes(cleanAns.toLowerCase()) || cleanAns.toLowerCase().includes(opt.toLowerCase()))
+              );
+              correctIdx = softMatchIdx !== -1 ? softMatchIdx : 0;
+            }
           }
         }
 
@@ -482,9 +560,9 @@ const ManageQuestions = ({ exam, onBack }) => {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start relative max-w-full">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start relative max-w-full">
         {/* Add Question Form - Sticky on Desktop */}
-        <div className="lg:col-span-5 glass-card-saas p-8 lg:sticky lg:top-8 w-full order-2 lg:order-1 animate-slide-up">
+        <div className="lg:col-span-5 glass-card-saas p-5 sm:p-8 lg:sticky lg:top-8 w-full order-2 lg:order-1 animate-slide-up">
           <h3 className="text-xl font-black tracking-tight mb-6 flex items-center gap-3" style={{ color: 'var(--text-dark)' }}>
             <span className="w-8 h-8 rounded-lg bg-primary-500/10 text-primary-500 flex items-center justify-center">
               <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>
@@ -631,7 +709,7 @@ const ManageQuestions = ({ exam, onBack }) => {
                     </p>
                     <button 
                       onClick={() => handleDeleteQuestion(q.id)}
-                      className="shrink-0 p-2 text-rose-400 hover:bg-rose-500/10 rounded-xl transition-colors opacity-0 group-hover:opacity-100 focus:opacity-100"
+                      className="shrink-0 p-2 text-rose-400 hover:bg-rose-500/10 rounded-xl transition-colors opacity-100 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100"
                       title="Delete Question"
                     >
                       <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
@@ -713,19 +791,31 @@ const ManageQuestions = ({ exam, onBack }) => {
 
       {/* JSON Injection Modal */}
       {showJsonModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
-          <div className="glass-card-saas w-full max-w-2xl overflow-hidden animate-slide-up shadow-2xl border-white/20">
-            <div className="p-6 border-b border-white/10 flex justify-between items-center">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+          <div className="glass-card-saas w-full max-w-4xl max-h-[90dvh] overflow-y-auto animate-slide-up shadow-2xl border-white/20">
+            <div className="p-5 sm:p-6 border-b border-white/10 flex flex-wrap justify-between items-center gap-3">
               <div>
-                <h3 className="text-2xl font-black tracking-tight" style={{ color: 'var(--text-dark)' }}>Direct Code Injection</h3>
-                <p className="text-sm font-medium opacity-60" style={{ color: 'var(--text-light)' }}>Paste your JSON question array below</p>
+                <h3 className="text-xl sm:text-2xl font-black tracking-tight" style={{ color: 'var(--text-dark)' }}>Direct Code Injection</h3>
+                <p className="text-xs sm:text-sm font-medium opacity-60" style={{ color: 'var(--text-light)' }}>Paste your JSON question array below</p>
               </div>
-              <button 
-                onClick={() => setShowJsonModal(false)}
-                className="p-2 hover:bg-black/5 rounded-full transition-colors"
-              >
-                <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
-              </button>
+              <div className="flex items-center gap-2 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={handleDownloadDemoTxt}
+                  className="px-3.5 sm:px-4 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 border border-emerald-500/25 text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all active:scale-95"
+                  title="Download sample .txt format file to share with ChatGPT or AI"
+                >
+                  <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                  Download Demo (.txt)
+                </button>
+                <button 
+                  type="button"
+                  onClick={() => setShowJsonModal(false)}
+                  className="p-2 hover:bg-black/5 rounded-full transition-colors"
+                >
+                  <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                </button>
+              </div>
             </div>
 
             <div className="p-6 space-y-6">

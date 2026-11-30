@@ -108,7 +108,7 @@ const CandidateInspection = ({ candidate, onClose, exams = [], onToggleExam, isS
       }}
     >
       <div 
-        className="relative w-full max-w-4xl bg-white shadow-2xl rounded-3xl md:rounded-[2.5rem] overflow-hidden flex flex-col max-h-[90vh] border border-slate-200 animate-scale-up my-auto"
+        className="relative w-full max-w-6xl bg-white shadow-2xl rounded-3xl md:rounded-[2.5rem] overflow-hidden flex flex-col max-h-[92dvh] border border-slate-200 animate-scale-up my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         

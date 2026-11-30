@@ -4,6 +4,7 @@ import supabase from '../../utils/supabase';
 import { useToast, useConfirm } from '../common/AlertProvider';
 import MultiSelectExams from './MultiSelectExams';
 import CandidateInspection from './CandidateInspection';
+import { useUrlParam } from '../../utils/useUrlParam';
 
 function CandidateAvatar({ item }) {
   const [imgError, setImgError] = useState(false);
@@ -109,8 +110,12 @@ export default function AdmissionsManagement({ user, profile }) {
   // Media Modal state
   const [activeMedia, setActiveMedia] = useState(null); // { type: 'video' | 'image', url: string, title: string }
   
-  // Inspect Candidate Dossier modal state
-  const [inspectCandidate, setInspectCandidate] = useState(null);
+  // Inspect Candidate Dossier modal state (URL-synced for browser Back button)
+  const [inspectKey, setInspectKey] = useUrlParam('inspect');
+  const inspectCandidate = React.useMemo(
+    () => (inspectKey ? admissions.find((a) => String(a.id || a.email) === String(inspectKey) || String(a.email) === String(inspectKey)) || null : null),
+    [admissions, inspectKey]
+  );
 
   // Accept & Create User Modal state
   const [acceptModalItem, setAcceptModalItem] = useState(null);
@@ -538,12 +543,12 @@ Instructions: Please log in using the credentials above and complete your examin
   };
 
   return (
-    <div className="w-full max-w-7xl mx-auto space-y-8 animate-fade-in font-sans pb-16">
+    <div className="w-full max-w-[1600px] mx-auto space-y-8 animate-fade-in font-sans pb-16">
       
       {/* Top Header Controls Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-slate-100">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6 pb-6 border-b border-slate-100">
         <div>
-          <h2 className="text-3xl md:text-4xl font-black text-[#1e293b] font-serif tracking-tight">
+          <h2 className="text-2xl sm:text-3xl md:text-4xl font-black text-[#1e293b] font-serif tracking-tight">
             New Admissions
           </h2>
           <p className="text-slate-400 text-sm font-medium mt-1">
@@ -551,7 +556,7 @@ Instructions: Please log in using the credentials above and complete your examin
           </p>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3 sm:gap-4 overflow-x-auto pb-1">
           {/* Status Filter Badges */}
           <div className="flex bg-slate-100 p-1.5 rounded-full border border-slate-200/60 shadow-inner text-xs font-bold">
             <button
@@ -814,7 +819,7 @@ Instructions: Please log in using the credentials above and complete your examin
                 {/* Right Side: Action Button */}
                 <div className="flex flex-col sm:flex-row lg:flex-col items-stretch lg:items-end justify-center gap-3 shrink-0 pt-4 lg:pt-0 border-t lg:border-t-0 border-slate-100">
                   <button
-                    onClick={() => setInspectCandidate(item)}
+                    onClick={() => setInspectKey(item.id || item.email)}
                     className="px-6 py-3 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-2xl text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 transition-all active:scale-95 shadow-sm"
                   >
                     <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
@@ -1173,7 +1178,7 @@ Instructions: Please log in using the credentials above and complete your examin
         <CandidateInspection
           candidate={inspectCandidate}
           exams={exams}
-          onClose={() => setInspectCandidate(null)}
+          onClose={() => setInspectKey('')}
           isSuperAdmin={true}
           onToggleExam={async (examId) => {
             const currentExams = inspectCandidate.allotted_exam_ids || [];
@@ -1181,7 +1186,6 @@ Instructions: Please log in using the credentials above and complete your examin
               ? currentExams.filter(id => id !== examId)
               : [...currentExams, examId];
             const updated = { ...inspectCandidate, allotted_exam_ids: newExams };
-            setInspectCandidate(updated);
             setAdmissions(prev => prev.map(a => 
               (a.id === inspectCandidate.id || a.email === inspectCandidate.email) ? updated : a
             ));

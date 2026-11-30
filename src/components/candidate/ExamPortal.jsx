@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import supabase from '../../utils/supabase';
 import { useToast } from '../common/AlertProvider';
+import { calculateExamScore } from '../../utils/examScoring';
 
 // Format date: e.g. "30 Oct 2026, 7:00:54 pm"
 const formatAuditTimestamp = (dateInput) => {
@@ -40,23 +42,28 @@ const formatDurationHuman = (ms) => {
 
 const ExamPortal = ({ exam, onFinish, submitSignal, exitSignal, user: propUser, profile: propProfile }) => {
   const toast = useToast();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const initialDurationSeconds = Math.max(1, Number(exam?.duration) || 60) * 60;
   const [questions, setQuestions] = useState([]);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState({});
-  const [timeLeft, setTimeLeft] = useState(exam.duration * 60);
+  const [timeLeft, setTimeLeft] = useState(initialDurationSeconds);
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isReEntry, setIsReEntry] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [timeExpired, setTimeExpired] = useState(false);
-  const [hasAcceptedDeclaration, setHasAcceptedDeclaration] = useState(false);
-  const [acceptedCheckbox, setAcceptedCheckbox] = useState(false);
+  const hasAcceptedDeclaration = location.pathname.endsWith('/questions');
+  const [acceptedCheckbox, setAcceptedCheckbox] = useState(hasAcceptedDeclaration);
 
   // Timelines and Session Audit Refs
   const examStartTimeRef = React.useRef(Date.now());
   const hasSentAuditRef = React.useRef(false);
+  const isSubmittingRef = React.useRef(false);
   const capturedIpRef = React.useRef(propProfile?.ip_address || '49.15.229.67');
 
   // New states for tracking progress
@@ -88,8 +95,12 @@ const ExamPortal = ({ exam, onFinish, submitSignal, exitSignal, user: propUser, 
   }, [propProfile?.ip_address]);
 
   const answersRef = React.useRef(answers);
+  const visitedQuestionsRef = React.useRef(visitedQuestions);
+  const reviewedQuestionsRef = React.useRef(reviewedQuestions);
   useEffect(() => {
     answersRef.current = answers;
+    visitedQuestionsRef.current = visitedQuestions;
+    reviewedQuestionsRef.current = reviewedQuestions;
     // Save answers and index to localStorage
     if (exam?.id) {
       localStorage.setItem(`exam_progress_${exam.id}`, JSON.stringify({
@@ -106,19 +117,23 @@ const ExamPortal = ({ exam, onFinish, submitSignal, exitSignal, user: propUser, 
   const [confirmedExitSignal, setConfirmedExitSignal] = useState(0);
 
   useEffect(() => {
-    if (submitSignal > 0 && submitSignal !== confirmedSignal && !isSubmitted) {
+    if (hasAcceptedDeclaration && submitSignal > 0 && submitSignal !== confirmedSignal && !isSubmitted) {
       setShowConfirm(true);
       setConfirmedSignal(submitSignal);
     }
-  }, [submitSignal]);
+  }, [submitSignal, hasAcceptedDeclaration]);
 
   // Handle header or parent exit signal ("Go Back" clicked)
   useEffect(() => {
     if (exitSignal > 0 && exitSignal !== confirmedExitSignal && !isSubmitted) {
-      setShowExitConfirm(true);
       setConfirmedExitSignal(exitSignal);
+      if (!hasAcceptedDeclaration) {
+        onFinish();
+      } else {
+        setShowExitConfirm(true);
+      }
     }
-  }, [exitSignal]);
+  }, [exitSignal, hasAcceptedDeclaration]);
 
   // Core function to dispatch Candidate Exam Session Audit Report via Web3Forms
   const sendAuditReportEmail = async (exitCondition = "Exam Submitted Successfully by Candidate", isUnload = false) => {
@@ -226,15 +241,34 @@ Website: https://www.harvardlearning.in`;
   }, [isSubmitted]);
 
   useEffect(() => {
-    // Load persisted state on mount
-    const savedProgress = localStorage.getItem(`exam_progress_${exam.id}`);
-    if (savedProgress) {
-      const { answers: savedAnswers, currentQuestionIndex: savedIndex, timeLeft: savedTime, visitedQuestions: savedVisited, reviewedQuestions: savedReviewed } = JSON.parse(savedProgress);
-      if (savedAnswers) setAnswers(savedAnswers);
-      if (savedIndex !== undefined) setCurrentQuestionIndex(savedIndex);
-      if (savedTime !== undefined) setTimeLeft(savedTime);
-      if (savedVisited) setVisitedQuestions(new Set(savedVisited));
-      if (savedReviewed) setReviewedQuestions(new Set(savedReviewed));
+    // Load persisted state safely on mount (iOS private browsing / corrupted cache safe)
+    try {
+      const savedProgress = localStorage.getItem(`exam_progress_${exam.id}`);
+      if (savedProgress) {
+        const parsed = JSON.parse(savedProgress);
+        if (parsed?.answers && typeof parsed.answers === 'object') {
+          answersRef.current = parsed.answers;
+          setAnswers(parsed.answers);
+        }
+        if (typeof parsed?.currentQuestionIndex === 'number' && parsed.currentQuestionIndex >= 0) {
+          setCurrentQuestionIndex(parsed.currentQuestionIndex);
+        }
+        if (typeof parsed?.timeLeft === 'number' && parsed.timeLeft > 0) {
+          setTimeLeft(parsed.timeLeft);
+        }
+        if (Array.isArray(parsed?.visitedQuestions)) {
+          const restoredVisited = new Set(parsed.visitedQuestions);
+          visitedQuestionsRef.current = restoredVisited;
+          setVisitedQuestions(restoredVisited);
+        }
+        if (Array.isArray(parsed?.reviewedQuestions)) {
+          const restoredReviewed = new Set(parsed.reviewedQuestions);
+          reviewedQuestionsRef.current = restoredReviewed;
+          setReviewedQuestions(restoredReviewed);
+        }
+      }
+    } catch (storageErr) {
+      console.warn('Exam progress restore notice:', storageErr);
     }
     fetchQuestions();
   }, [exam.id]);
@@ -244,13 +278,13 @@ Website: https://www.harvardlearning.in`;
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
-      // 1. Check if already submitted
+      // 1. Check if already submitted (use maybeSingle to avoid 406 on 0 rows)
       const { data: existingSub } = await supabase
         .from('submissions')
         .select('id')
         .eq('user_id', user.id)
         .eq('exam_id', exam.id)
-        .single();
+        .maybeSingle();
 
       if (existingSub) {
         setIsSubmitted(true);
@@ -259,11 +293,13 @@ Website: https://www.harvardlearning.in`;
         return;
       }
 
-      // 2. Fetch questions if not submitted
+      // 2. Fetch questions in consistent deterministic order matching admin breakdown
       const { data, error } = await supabase
         .from('questions')
         .select('*')
-        .eq('exam_id', exam.id);
+        .eq('exam_id', exam.id)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true });
 
       if (data && data.length > 0) {
         setQuestions(data);
@@ -282,44 +318,48 @@ Website: https://www.harvardlearning.in`;
   };
 
   useEffect(() => {
-    if (timeLeft <= 0 && !isSubmitted) {
+    if (isSubmitted || !hasAcceptedDeclaration || loading || questions.length === 0) return;
+
+    if (timeLeft <= 0) {
       // Time is up! Automatic submission
       setTimeExpired(true);
       setShowConfirm(true);
-      // Wait 3 seconds so the user can actually see the "Time's Up" modal before auto-submitting
       const autoSubmitTimer = setTimeout(() => {
-        if (!isSubmitted) {
+        if (!isSubmitted && !isSubmittingRef.current) {
           setShowConfirm(false);
           handleSubmitWithAnswers(answersRef.current, "Temporal Expiration — Allocated Exam Duration Expired (Auto-Submitted)");
         }
       }, 3000);
       return () => clearTimeout(autoSubmitTimer);
     }
-    if (isSubmitted || !hasAcceptedDeclaration) return;
 
     const timer = setInterval(() => {
-      setTimeLeft(prev => prev - 1);
+      setTimeLeft(prev => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
-  }, [timeLeft, isSubmitted, hasAcceptedDeclaration]);
+  }, [timeLeft, isSubmitted, hasAcceptedDeclaration, loading, questions.length]);
 
   const formatTime = (seconds) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
+    const safeSeconds = Math.max(0, Number(seconds) || 0);
+    const mins = Math.floor(safeSeconds / 60);
+    const secs = safeSeconds % 60;
     return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
   };
 
   const handleOptionSelect = (optionIdx) => {
-    setAnswers({ ...answers, [currentQuestionIndex]: optionIdx });
+    const nextAnswers = { ...answersRef.current, [currentQuestionIndex]: optionIdx };
+    answersRef.current = nextAnswers;
+    setAnswers(nextAnswers);
   };
 
   const toggleReview = () => {
-    const newReviewed = new Set(reviewedQuestions);
+    const newReviewed = new Set(reviewedQuestionsRef.current);
     if (newReviewed.has(currentQuestionIndex)) {
       newReviewed.delete(currentQuestionIndex);
     } else {
       newReviewed.add(currentQuestionIndex);
     }
+    reviewedQuestionsRef.current = newReviewed;
     setReviewedQuestions(newReviewed);
   };
 
@@ -327,7 +367,10 @@ Website: https://www.harvardlearning.in`;
     if (currentQuestionIndex < questions.length - 1) {
       const nextIdx = currentQuestionIndex + 1;
       setCurrentQuestionIndex(nextIdx);
-      setVisitedQuestions(prev => new Set(prev).add(nextIdx));
+      const nextVisited = new Set(visitedQuestionsRef.current);
+      nextVisited.add(nextIdx);
+      visitedQuestionsRef.current = nextVisited;
+      setVisitedQuestions(nextVisited);
     }
   };
 
@@ -338,40 +381,70 @@ Website: https://www.harvardlearning.in`;
   };
 
   const handleSubmitWithAnswers = async (currentAnswers, exitReason = "Exam Submitted Successfully by Candidate") => {
-    if (isSubmitted) return;
+    if (isSubmitted || isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
 
-    // calculate score uses answers state, we need local calculation
-    let score = 0;
-    questions.forEach((q, idx) => {
-      if (currentAnswers[idx] === q.correct_option) score += 5;
-    });
+    try {
+      const finalAnswers = currentAnswers && typeof currentAnswers === 'object' ? currentAnswers : {};
+      const score = calculateExamScore(questions, finalAnswers, 5);
 
-    const { data } = await supabase.auth.getUser();
-    const user = data?.user;
+      const visitedSet = visitedQuestionsRef.current || new Set([0]);
+      const reviewedSet = reviewedQuestionsRef.current || new Set();
+      const visitedList = Array.from(visitedSet);
+      const notVisitedCount = Math.max(0, questions.length - visitedSet.size);
+      const notAnsweredCount = visitedList.filter(
+        (idx) => finalAnswers[idx] === undefined && !reviewedSet.has(idx)
+      ).length;
+      const answeredCount = visitedList.filter(
+        (idx) => finalAnswers[idx] !== undefined && !reviewedSet.has(idx)
+      ).length;
 
-    if (user) {
-      const { error } = await supabase.from('submissions').insert([{
-        user_id: user.id,
-        exam_id: exam.id,
-        score: score,
-        total_questions: questions.length,
-        answers: currentAnswers,
-        is_released: false
-      }]);
+      const answersPayload = {
+        ...finalAnswers,
+        _meta: {
+          not_visited: notVisitedCount,
+          not_answered: notAnsweredCount,
+          answered: answeredCount,
+          reviewed: reviewedSet.size,
+          visited: visitedSet.size,
+        },
+      };
 
-      if (error) {
-        toast('Error saving submission: ' + error.message, 'error');
-        return;
+      const { data } = await supabase.auth.getUser();
+      const user = data?.user;
+
+      if (user) {
+        const { error } = await supabase.from('submissions').insert([{
+          user_id: user.id,
+          exam_id: exam.id,
+          score: score,
+          total_questions: questions.length,
+          answers: answersPayload,
+          is_released: false
+        }]);
+
+        if (error) {
+          toast('Error saving submission: ' + error.message, 'error');
+          isSubmittingRef.current = false;
+          setIsSubmitting(false);
+          return;
+        }
       }
+
+      setIsSubmitted(true);
+      try {
+        localStorage.removeItem(`exam_progress_${exam.id}`);
+      } catch {}
+
+      // Dispatch Web3Forms Audit Email with audit details
+      await sendAuditReportEmail(exitReason);
+
+      toast('Your exam has been submitted successfully!', 'success');
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
     }
-
-    setIsSubmitted(true);
-    localStorage.removeItem(`exam_progress_${exam.id}`);
-
-    // Dispatch Web3Forms Audit Email with audit details
-    await sendAuditReportEmail(exitReason);
-
-    toast('Your exam has been submitted successfully!', 'success');
   };
 
   const handleSubmit = () => {
@@ -394,38 +467,60 @@ Website: https://www.harvardlearning.in`;
     onFinish();
   };
 
-  const calculateScore = () => {
-    let score = 0;
-    questions.forEach((q, index) => {
-      if (answers[index] === q.correct_option) {
-        score += 5;
-      }
-    });
-    return score;
-  };
-
   if (loading) return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-950 text-white">
+    <div className="min-h-screen min-h-[100dvh] flex items-center justify-center bg-slate-950 text-white">
       <div className="w-12 h-12 border-4 border-primary-500 border-t-transparent rounded-full animate-spin"></div>
     </div>
   );
 
+  if (isSubmitted) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[70vh] py-12 px-6 animate-fade-in relative z-10 w-full">
+        {/* Animated Background Ambience */}
+        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[40rem] h-[40rem] bg-[#22c55e]/5 rounded-full blur-[160px] pointer-events-none"></div>
+
+        <div className="bg-white p-12 md:p-20 text-center max-w-2xl w-full relative z-10 animate-slide-up border-t-8 border-t-[#22c55e] rounded-[4rem] shadow-2xl">
+          <div className="w-28 h-28 mx-auto bg-[#22c55e] text-white rounded-[2rem] flex items-center justify-center mb-10 shadow-2xl shadow-[#22c55e]/30 border-4 border-white">
+            <svg width="48" height="48" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7" /></svg>
+          </div>
+          <h2 className="text-4xl md:text-5xl font-black tracking-tight mb-6 text-[#1e293b] font-serif">Evaluation Concluded</h2>
+          <p className="text-slate-500 text-lg font-medium leading-relaxed mb-12 italic">
+            Your academic responses have been securely archived.<br />
+            <span className="text-[#A51C30] font-black uppercase tracking-[0.3em] text-xs mt-4 inline-block">Institutional Review Pending</span>
+          </p>
+
+          {!isReEntry && (
+            <div className="mb-12 p-8 rounded-[2rem] flex flex-col items-center gap-2 border border-slate-100 bg-slate-50/50">
+              <span className="text-[10px] font-black uppercase tracking-[0.4em] text-slate-400">Temporal Duration</span>
+              <span className="text-3xl font-black text-[#1e293b] font-serif">{formatTime(exam.duration * 60 - timeLeft)}</span>
+            </div>
+          )}
+
+          <button onClick={onFinish} className="w-full py-6 rounded-[2rem] font-black text-[10px] uppercase tracking-[0.4em] flex items-center justify-center gap-4 transition-all duration-700 bg-slate-900 text-white hover:bg-[#A51C30] shadow-2xl shadow-slate-900/20 hover:shadow-[#A51C30]/30 hover:scale-[1.02]">
+            Return to Faculty Dashboard
+            <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!hasAcceptedDeclaration) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 md:p-12 animate-fade-in relative z-10 w-full overflow-y-auto font-sans">
+      <div className="min-h-[calc(100dvh-72px)] md:min-h-[calc(100dvh-88px)] flex items-center justify-center p-3 sm:p-5 lg:p-6 animate-fade-in relative z-10 w-full overflow-x-hidden font-sans">
         {/* Ambient background decoration - Harvard Crimson & Gold */}
-        <div className="absolute top-0 right-0 w-[50rem] h-[50rem] bg-[#A51C30]/5 rounded-full blur-[160px] pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-[50rem] h-[50rem] bg-[#C49619]/5 rounded-full blur-[160px] pointer-events-none" />
+        <div className="absolute top-0 right-0 w-[40rem] h-[40rem] bg-[#A51C30]/5 rounded-full blur-[160px] pointer-events-none" />
+        <div className="absolute bottom-0 left-0 w-[40rem] h-[40rem] bg-[#C49619]/5 rounded-full blur-[160px] pointer-events-none" />
 
-        <div className="relative w-full max-w-5xl bg-white shadow-2xl rounded-[3.5rem] border border-slate-100 z-10 p-10 md:p-16 animate-slide-up border-t-8 border-t-[#A51C30]">
+        <div className="relative w-full max-w-[1440px] bg-white shadow-2xl rounded-3xl lg:rounded-[2.5rem] border border-slate-100 z-10 p-4 sm:p-6 lg:p-8 animate-slide-up border-t-8 border-t-[#A51C30]">
           {/* Top Navigation: Go Back Button */}
-          <div className="mb-8 flex items-center justify-between">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <button
               type="button"
               onClick={handleDeclarationExit}
-              className="group inline-flex items-center gap-2.5 px-6 py-3 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 hover:text-[#A51C30] font-black text-xs uppercase tracking-widest transition-all shadow-sm active:scale-95 cursor-pointer"
+              className="group inline-flex items-center gap-2 px-4 sm:px-5 py-2.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 hover:text-[#A51C30] font-black text-[11px] uppercase tracking-widest transition-all shadow-sm active:scale-95 cursor-pointer"
             >
-              <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24" className="group-hover:-translate-x-1 transition-transform">
+              <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24" className="group-hover:-translate-x-1 transition-transform">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
               </svg>
               Go Back to Dashboard
@@ -435,118 +530,131 @@ Website: https://www.harvardlearning.in`;
             </span>
           </div>
 
-          {/* Header Section */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-10 mb-16 border-b border-slate-100 pb-12">
-            <div className="flex items-center gap-8">
-              <div className="w-20 h-20 rounded-[2rem] bg-[#A51C30] text-white flex items-center justify-center shrink-0 shadow-2xl shadow-[#A51C30]/30 border border-[#A51C30]">
-                <svg width="40" height="40" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+          {/* Compact Header Section */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 lg:gap-8 mb-5 pb-5 border-b border-slate-100">
+            <div className="flex items-center gap-4 sm:gap-5 min-w-0">
+              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#A51C30] text-white flex items-center justify-center shrink-0 shadow-xl shadow-[#A51C30]/30">
+                <svg width="26" height="26" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
                   <path d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18c-2.305 0-4.408.867-6 2.292m0-14.25v14.25" />
                 </svg>
               </div>
-              <div>
-                <h1 className="text-4xl md:text-5xl font-black tracking-tight text-[#1e293b] font-serif leading-none mb-3">{exam.title}</h1>
-                <p className="text-[#A51C30] font-black text-xs uppercase tracking-[0.4em]">Scholastic Examination Hall</p>
+              <div className="min-w-0">
+                <h1 className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight text-[#1e293b] font-serif leading-tight break-words">{exam.title}</h1>
+                <p className="text-[#A51C30] font-black text-[10px] sm:text-xs uppercase tracking-[0.3em] mt-1">Scholastic Examination Hall</p>
               </div>
             </div>
 
-            <div className="flex bg-slate-50 p-2 rounded-[1.5rem] border border-slate-100 shadow-inner">
-              <div className="px-8 py-3 text-center border-r border-slate-200">
-                <p className="text-[9px] font-black uppercase text-slate-400 tracking-widest mb-1">Duration</p>
-                <p className="text-lg font-black text-[#1e293b] font-serif">{exam.duration} Min</p>
+            <div className="flex bg-slate-50 p-1.5 rounded-2xl border border-slate-100 shadow-inner self-start lg:self-auto shrink-0">
+              <div className="px-5 sm:px-6 py-2 text-center border-r border-slate-200">
+                <p className="text-[9px] font-black uppercase text-slate-400 tracking-widest mb-0.5">Duration</p>
+                <p className="text-base sm:text-lg font-black text-[#1e293b] font-serif">{exam.duration} Min</p>
               </div>
-              <div className="px-8 py-3 text-center">
-                <p className="text-[9px] font-black uppercase text-slate-400 tracking-widest mb-1">Load</p>
-                <p className="text-lg font-black text-[#1e293b] font-serif">{questions.length} Items</p>
+              <div className="px-5 sm:px-6 py-2 text-center">
+                <p className="text-[9px] font-black uppercase text-slate-400 tracking-widest mb-0.5">Load</p>
+                <p className="text-base sm:text-lg font-black text-[#1e293b] font-serif">{questions.length} Items</p>
               </div>
             </div>
           </div>
 
-          {/* Instructions Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-16 mb-16">
-            <section className="space-y-8">
-              <div className="flex items-center gap-4">
-                <span className="w-2 h-8 bg-[#A51C30] rounded-full"></span>
-                <h3 className="text-xl font-black text-[#1e293b] font-serif uppercase tracking-tight">Institutional Directives</h3>
+          {/* Instructions & Merit Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8 mb-5">
+            <section className="space-y-3">
+              <div className="flex items-center gap-3">
+                <span className="w-1.5 h-6 bg-[#A51C30] rounded-full"></span>
+                <h3 className="text-base sm:text-lg font-black text-[#1e293b] font-serif uppercase tracking-tight">Institutional Directives</h3>
               </div>
-              <div className="space-y-6 text-slate-500 font-medium">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-slate-600 font-medium">
                 {[
                   "Maintain a persistent network connection for integrity tracking.",
                   "Atomic submission protocol initiates upon temporal expiration.",
                   "Collegiate proctoring logs all navigational diversions.",
                   "Session state persistence is active; avoid manual refreshes."
                 ].map((text, i) => (
-                  <div key={i} className="flex gap-4">
-                    <span className="text-[#A51C30] font-black">†</span>
-                    <p className="text-[15px] leading-relaxed italic">{text}</p>
+                  <div key={i} className="flex gap-2.5 bg-slate-50/80 border border-slate-100 rounded-xl p-3">
+                    <span className="text-[#A51C30] font-black shrink-0">†</span>
+                    <p className="text-xs sm:text-[13px] leading-snug italic">{text}</p>
                   </div>
                 ))}
               </div>
             </section>
 
-            <section className="space-y-8">
-              <div className="flex items-center gap-4">
-                <span className="w-2 h-8 bg-[#C49619] rounded-full"></span>
-                <h3 className="text-xl font-black text-[#1e293b] font-serif uppercase tracking-tight">Merit Assessment</h3>
+            <section className="space-y-3">
+              <div className="flex items-center gap-3">
+                <span className="w-1.5 h-6 bg-[#C49619] rounded-full"></span>
+                <h3 className="text-base sm:text-lg font-black text-[#1e293b] font-serif uppercase tracking-tight">Merit Assessment</h3>
               </div>
-              <div className="bg-slate-50 rounded-[2.5rem] p-8 border border-slate-100 space-y-6">
-                <div className="flex justify-between items-center bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 rounded-2xl p-4 border border-slate-100">
+                <div className="flex justify-between sm:flex-col sm:justify-center items-center sm:items-start gap-1 bg-white p-4 rounded-xl border border-slate-100 shadow-sm">
                   <span className="text-[10px] font-black uppercase text-slate-400 tracking-widest">Successful Validation</span>
-                  <span className="text-sm font-black text-[#22c55e] font-serif">+5 Points</span>
+                  <span className="text-base font-black text-[#22c55e] font-serif">+5 Points / Question</span>
                 </div>
-                <div className="flex justify-between items-center bg-[#A51C30]/5 p-6 rounded-2xl border border-[#A51C30]/10 shadow-sm">
+                <div className="flex justify-between sm:flex-col sm:justify-center items-center sm:items-start gap-1 bg-[#A51C30]/5 p-4 rounded-xl border border-[#A51C30]/10 shadow-sm">
                   <span className="text-[10px] font-black uppercase text-[#A51C30] tracking-widest">Deduction Penalty</span>
-                  <span className="px-4 py-1.5 rounded-full bg-[#A51C30] text-white text-[9px] font-black tracking-widest uppercase">Nullified</span>
+                  <span className="px-3.5 py-1 rounded-full bg-[#A51C30] text-white text-[10px] font-black tracking-widest uppercase">Nullified (0 Negative)</span>
                 </div>
               </div>
             </section>
           </div>
 
-          {/* Candidate Oath & Acceptance */}
-          <div className="bg-slate-50 rounded-[3rem] p-10 md:p-14 border border-slate-200">
-            <div className="max-w-2xl mx-auto space-y-12">
-              <div className="text-center space-y-6">
-                <h4 className="text-[10px] font-black uppercase tracking-[0.4em] text-[#A51C30]">Honor Declaration</h4>
-                <p className="text-lg font-bold text-slate-700 leading-relaxed italic font-serif">
+          {/* Candidate Oath & Acceptance - Compact Single-Screen Layout */}
+          <div className="bg-slate-50 rounded-2xl lg:rounded-[2rem] p-5 sm:p-6 lg:p-7 border border-slate-200">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 lg:gap-8">
+              <div className="flex-1 space-y-2.5">
+                <h4 className="text-[10px] font-black uppercase tracking-[0.35em] text-[#A51C30]">Honor Declaration</h4>
+                <p className="text-sm sm:text-base font-bold text-slate-700 leading-relaxed italic font-serif">
                   "I solemnly affirm that I have comprehended all collegiate mandates. I shall execute this evaluation with uncompromised intellectual honesty and adherence to the Institutional Code of Conduct."
                 </p>
-              </div>
 
-              <div className="flex flex-col items-center gap-10">
-                <label className="flex items-center gap-5 cursor-pointer group">
-                  <div className="relative">
-                    <input
-                      type="checkbox"
-                      checked={acceptedCheckbox}
-                      onChange={(e) => setAcceptedCheckbox(e.target.checked)}
-                      className="peer sr-only"
-                    />
-                    <div className="w-8 h-8 rounded-xl border-2 border-slate-300 bg-white transition-all peer-checked:bg-[#A51C30] peer-checked:border-[#A51C30] group-hover:border-[#A51C30] flex items-center justify-center">
-                      <svg className={`w-5 h-5 text-white transition-transform duration-500 ${acceptedCheckbox ? 'scale-100' : 'scale-0'}`} fill="none" stroke="currentColor" strokeWidth="4" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7" /></svg>
-                    </div>
-                  </div>
-                  <span className="text-[11px] font-black text-[#1e293b] uppercase tracking-widest group-hover:text-[#A51C30] transition-colors">
+                <label className="flex items-center gap-3.5 cursor-pointer group pt-1 select-none min-h-[44px]">
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={acceptedCheckbox}
+                    onClick={() => setAcceptedCheckbox((prev) => !prev)}
+                    className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl border-2 shrink-0 transition-all flex items-center justify-center ${
+                      acceptedCheckbox
+                        ? 'bg-[#A51C30] border-[#A51C30] shadow-md shadow-[#A51C30]/25'
+                        : 'bg-white border-slate-300 group-hover:border-[#A51C30]'
+                    }`}
+                  >
+                    <svg className={`w-4 h-4 sm:w-5 sm:h-5 text-white transition-transform duration-200 ${acceptedCheckbox ? 'scale-100' : 'scale-0'}`} fill="none" stroke="currentColor" strokeWidth="4" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7" /></svg>
+                  </button>
+                  <span
+                    onClick={() => setAcceptedCheckbox((prev) => !prev)}
+                    className="text-xs sm:text-[13px] font-black text-[#1e293b] uppercase tracking-wider group-hover:text-[#A51C30] transition-colors"
+                  >
                     I signify my agreement to the institutional mandates
                   </span>
                 </label>
+              </div>
 
-                <div className={`w-full transition-all duration-1000 transform ${acceptedCheckbox ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-10 scale-95 pointer-events-none'}`}>
-                  <button
-                    onClick={() => setHasAcceptedDeclaration(true)}
-                    className="w-full py-7 rounded-[2rem] font-black tracking-[0.4em] flex items-center justify-center gap-5 transition-all duration-700 shadow-2xl bg-slate-900 text-white hover:bg-[#A51C30] shadow-slate-900/20 hover:shadow-[#A51C30]/30 hover:scale-[1.01] active:scale-95 uppercase text-xs"
-                  >
-                    Commence Evaluation
-                    <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" /></svg>
-                  </button>
-                  <p className="text-[9px] text-center text-slate-400 font-black uppercase tracking-[0.4em] mt-6">Examination chronometer initiates immediately</p>
-                </div>
-
-                {/* Cancel & Return Option */}
+              <div className="lg:w-80 shrink-0 flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  disabled={!acceptedCheckbox}
+                  onClick={() => {
+                    if (!acceptedCheckbox) return;
+                    examStartTimeRef.current = Date.now();
+                    navigate(`/exam/${exam.id}/questions`);
+                  }}
+                  className={`w-full py-4 px-6 rounded-2xl font-black tracking-[0.25em] flex items-center justify-center gap-3 transition-all duration-300 uppercase text-xs min-h-[52px] ${
+                    acceptedCheckbox
+                      ? 'bg-[#A51C30] hover:bg-[#821424] text-white shadow-xl shadow-[#A51C30]/25 active:scale-95 cursor-pointer'
+                      : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                  }`}
+                >
+                  Commence Evaluation
+                  <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" /></svg>
+                </button>
+                <p className="text-[10px] text-center text-slate-400 font-bold uppercase tracking-widest">
+                  {acceptedCheckbox ? 'Examination timer starts on click' : 'Check agreement box to enable'}
+                </p>
                 <button
                   type="button"
                   onClick={handleDeclarationExit}
-                  className="text-xs font-black text-slate-400 hover:text-[#A51C30] transition-colors uppercase tracking-widest flex items-center gap-2 hover:underline cursor-pointer pt-2"
+                  className="text-[11px] font-black text-slate-400 hover:text-[#A51C30] transition-colors uppercase tracking-widest flex items-center justify-center gap-1.5 hover:underline cursor-pointer pt-1"
                 >
-                  <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+                  <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
                   </svg>
                   Cancel & Return to Dashboard
@@ -593,38 +701,6 @@ Website: https://www.harvardlearning.in`;
       </div>
     </div>
   );
-
-  if (isSubmitted) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-[70vh] py-12 px-6 animate-fade-in relative z-10 w-full">
-        {/* Animated Background Ambience */}
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[40rem] h-[40rem] bg-[#22c55e]/5 rounded-full blur-[160px] pointer-events-none"></div>
-
-        <div className="bg-white p-12 md:p-20 text-center max-w-2xl w-full relative z-10 animate-slide-up border-t-8 border-t-[#22c55e] rounded-[4rem] shadow-2xl">
-          <div className="w-28 h-28 mx-auto bg-[#22c55e] text-white rounded-[2rem] flex items-center justify-center mb-10 shadow-2xl shadow-[#22c55e]/30 border-4 border-white">
-            <svg width="48" height="48" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7" /></svg>
-          </div>
-          <h2 className="text-4xl md:text-5xl font-black tracking-tight mb-6 text-[#1e293b] font-serif">Evaluation Concluded</h2>
-          <p className="text-slate-500 text-lg font-medium leading-relaxed mb-12 italic">
-            Your academic responses have been securely archived.<br />
-            <span className="text-[#A51C30] font-black uppercase tracking-[0.3em] text-xs mt-4 inline-block">Institutional Review Pending</span>
-          </p>
-
-          {!isReEntry && (
-            <div className="mb-12 p-8 rounded-[2rem] flex flex-col items-center gap-2 border border-slate-100 bg-slate-50/50">
-              <span className="text-[10px] font-black uppercase tracking-[0.4em] text-slate-400">Temporal Duration</span>
-              <span className="text-3xl font-black text-[#1e293b] font-serif">{formatTime(exam.duration * 60 - timeLeft)}</span>
-            </div>
-          )}
-
-          <button onClick={onFinish} className="w-full py-6 rounded-[2rem] font-black text-[10px] uppercase tracking-[0.4em] flex items-center justify-center gap-4 transition-all duration-700 bg-slate-900 text-white hover:bg-[#A51C30] shadow-2xl shadow-slate-900/20 hover:shadow-[#A51C30]/30 hover:scale-[1.02]">
-            Return to Faculty Dashboard
-            <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path d="M14 5l7 7m0 0l-7 7m7-7H3" /></svg>
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   if (questions.length === 0) {
     return (
@@ -684,10 +760,12 @@ Website: https://www.harvardlearning.in`;
                 </button>
               )}
               <button
+                type="button"
+                disabled={isSubmitting}
                 onClick={confirmAndSubmit}
-                className={`flex-1 py-4 px-6 rounded-2xl font-black text-[9px] uppercase tracking-widest text-white transition-all active:scale-95 shadow-xl ${timeExpired ? 'bg-[#A51C30] shadow-[#A51C30]/20' : 'bg-slate-900 shadow-slate-900/20'}`}
+                className={`flex-1 py-4 px-6 rounded-2xl font-black text-[9px] uppercase tracking-widest text-white transition-all active:scale-95 shadow-xl disabled:opacity-50 ${timeExpired ? 'bg-[#A51C30] shadow-[#A51C30]/20' : 'bg-slate-900 shadow-slate-900/20'}`}
               >
-                {timeExpired ? 'Archive Now' : 'Confirm'}
+                {isSubmitting ? 'Saving...' : (timeExpired ? 'Archive Now' : 'Confirm')}
               </button>
             </div>
           </div>
@@ -698,9 +776,9 @@ Website: https://www.harvardlearning.in`;
       {showExitConfirm && (
         <div className="fixed inset-0 z-[2000] flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-[#1e293b]/80 backdrop-blur-md" onClick={() => setShowExitConfirm(false)} />
-          <div className="relative bg-white p-10 max-w-md w-full animate-slide-up border-t-8 border-t-rose-600 shadow-2xl rounded-[3rem] text-center z-10">
-            <div className="w-20 h-20 mx-auto mb-6 rounded-[1.5rem] bg-rose-50 text-rose-600 flex items-center justify-center border border-rose-100">
-              <svg width="36" height="36" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+          <div className="relative bg-white p-6 sm:p-10 max-w-md w-full animate-slide-up border-t-8 border-t-rose-600 shadow-2xl rounded-3xl sm:rounded-[3rem] text-center z-10">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 mx-auto mb-5 sm:mb-6 rounded-[1.5rem] bg-rose-50 text-rose-600 flex items-center justify-center border border-rose-100">
+              <svg width="32" height="32" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
               </svg>
             </div>
@@ -708,21 +786,21 @@ Website: https://www.harvardlearning.in`;
             <p className="text-slate-500 text-xs leading-relaxed mb-4">
               Are you sure you want to go back? Your current examination session will be ended and logged in the institutional audit report.
             </p>
-            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-rose-600 mb-8">
+            <p className="text-[10px] font-black uppercase tracking-[0.2em] text-rose-600 mb-6 sm:mb-8">
               Session exit will be audited immediately.
             </p>
             <div className="flex gap-3">
               <button
                 type="button"
                 onClick={() => setShowExitConfirm(false)}
-                className="flex-1 py-3.5 px-5 rounded-2xl font-black text-[10px] uppercase tracking-widest border border-slate-200 hover:bg-slate-50 text-slate-600 transition-all cursor-pointer"
+                className="flex-1 py-3.5 px-4 sm:px-5 rounded-2xl font-black text-[10px] uppercase tracking-widest border border-slate-200 hover:bg-slate-50 text-slate-600 transition-all cursor-pointer"
               >
                 Continue Exam
               </button>
               <button
                 type="button"
                 onClick={confirmAndExit}
-                className="flex-1 py-3.5 px-5 rounded-2xl font-black text-[10px] uppercase tracking-widest bg-rose-600 hover:bg-rose-700 text-white transition-all active:scale-95 shadow-lg shadow-rose-600/20 cursor-pointer"
+                className="flex-1 py-3.5 px-4 sm:px-5 rounded-2xl font-black text-[10px] uppercase tracking-widest bg-rose-600 hover:bg-rose-700 text-white transition-all active:scale-95 shadow-lg shadow-rose-600/20 cursor-pointer"
               >
                 Exit & Log Session
               </button>
@@ -731,106 +809,123 @@ Website: https://www.harvardlearning.in`;
         </div>
       )}
 
-      <div className="exam-portal w-full animate-fade-in relative z-10 pt-4 pb-12 px-4 md:px-8 max-w-[1600px] mx-auto">
-        <div className="flex flex-col lg:flex-row gap-8 items-start">
+      <div className="exam-portal w-full animate-fade-in relative z-10 pt-3 sm:pt-4 pb-8 sm:pb-12 px-3 sm:px-6 lg:px-10 max-w-[1600px] mx-auto">
+        <div className="flex flex-col lg:flex-row gap-5 lg:gap-8 items-start">
           {/* Main Examination Area */}
-          <div className="flex-1 w-full bg-white p-6 md:p-12 rounded-[2.5rem] border border-slate-100 flex flex-col min-h-[75vh] shadow-xl relative">
+          <div className="flex-1 w-full bg-white p-4 sm:p-8 lg:p-10 rounded-3xl lg:rounded-[2.5rem] border border-slate-100 flex flex-col min-h-[70dvh] shadow-xl relative">
 
             {/* Header Info */}
-            <div className="flex items-center justify-between mb-10 border-b border-slate-50 pb-8">
-              <div className="flex items-center gap-4">
+            <div className="flex items-center justify-between gap-3 mb-6 sm:mb-8 border-b border-slate-100 pb-5 sm:pb-6">
+              <div className="flex items-center gap-3 sm:gap-4">
                 <div className="flex flex-col">
                   <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Question</span>
                   <div className="flex items-center gap-2">
-                    <span className="w-10 h-10 rounded-full bg-slate-900 text-white flex items-center justify-center font-black text-sm">{currentQuestionIndex + 1}</span>
+                    <span className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-slate-900 text-white flex items-center justify-center font-black text-sm">{currentQuestionIndex + 1}</span>
                     <span className="text-slate-300 font-bold">/</span>
                     <span className="text-slate-400 font-bold">{questions.length}</span>
                   </div>
                 </div>
               </div>
 
-              {/* Mobile Map Toggle */}
-              <button
-                onClick={() => setIsSidebarOpen(true)}
-                className="lg:hidden p-3 rounded-xl bg-slate-50 text-slate-600 hover:bg-slate-100 transition-all"
-              >
-                <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
-              </button>
+              {/* Mobile Timer & Map Toggle */}
+              <div className="flex items-center gap-2.5 lg:hidden">
+                <div className={`px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-mono text-sm font-black ${timeLeft < 300 ? 'text-rose-600 animate-pulse' : 'text-slate-800'}`}>
+                  {formatTime(timeLeft)}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarOpen(true)}
+                  aria-label="Open question map"
+                  className="p-2.5 rounded-xl bg-slate-900 text-white hover:bg-[#A51C30] transition-all flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider"
+                >
+                  <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+                  <span>MAP</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 animate-slide-up" key={currentQuestionIndex}>
-              <h3 className="text-xl md:text-2xl font-bold leading-relaxed mb-12 text-[#1e293b] border-l-4 border-[#A51C30] pl-6">
+              <h3 className="text-lg sm:text-xl lg:text-2xl font-bold leading-relaxed mb-6 sm:mb-10 text-[#1e293b] border-l-4 border-[#A51C30] pl-4 sm:pl-6 break-words">
                 {currentQuestion.question_text}
               </h3>
 
-              <div className="grid gap-4">
-                {currentQuestion.options.map((option, idx) => {
-                  const isSelected = answers[currentQuestionIndex] === idx;
+              <div className="grid gap-3 sm:gap-4" role="radiogroup" aria-label={`Options for question ${currentQuestionIndex + 1}`}>
+                {(currentQuestion.options || []).map((option, idx) => {
+                  const isSelected = Number(answers[currentQuestionIndex]) === idx;
                   const label = String.fromCharCode(65 + idx); // A, B, C, D
                   return (
-                    <label
+                    <button
+                      type="button"
                       key={idx}
-                      className={`relative p-5 rounded-2xl border-2 cursor-pointer transition-all duration-300 flex items-center gap-5 group ${isSelected
-                          ? 'border-slate-100 bg-slate-50/50'
-                          : 'hover:border-slate-200 border-slate-50 bg-white'
-                        }`}
+                      role="radio"
+                      aria-checked={isSelected}
+                      onClick={() => handleOptionSelect(idx)}
+                      className={`relative w-full text-left p-4 sm:p-5 rounded-2xl border-2 cursor-pointer transition-all duration-200 flex items-center gap-3.5 sm:gap-5 group min-h-[56px] ${
+                        isSelected
+                          ? 'border-[#A51C30] bg-[#A51C30]/5 ring-2 ring-[#A51C30]/15 shadow-md'
+                          : 'hover:border-slate-300 border-slate-100 bg-white'
+                      }`}
                     >
-                      <input
-                        type="radio"
-                        name="option"
-                        value={idx}
-                        checked={isSelected}
-                        onChange={() => handleOptionSelect(idx)}
-                        className="sr-only"
-                      />
-                      <div className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 font-bold text-sm transition-all duration-300 ${isSelected ? 'bg-white border-slate-200 text-slate-400 shadow-sm' : 'bg-slate-50 border-slate-100 text-slate-400'
-                        }`}>
+                      <div className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center shrink-0 font-black text-sm transition-all duration-200 ${
+                        isSelected
+                          ? 'bg-[#A51C30] border-[#A51C30] text-white shadow-sm'
+                          : 'bg-slate-50 border-slate-200 text-slate-500 group-hover:border-slate-300'
+                      }`}>
                         {label}
                       </div>
-                      <span className={`text-base font-semibold transition-colors ${isSelected ? 'text-slate-900' : 'text-slate-600'}`}>
+                      <span className={`text-sm sm:text-base font-semibold transition-colors flex-1 break-words ${isSelected ? 'text-slate-900 font-bold' : 'text-slate-700'}`}>
                         {option}
                       </span>
-                    </label>
+                      {isSelected && (
+                        <span className="shrink-0 w-6 h-6 rounded-full bg-[#A51C30] text-white flex items-center justify-center">
+                          <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>
+                        </span>
+                      )}
+                    </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="mt-16 pt-8 border-t border-slate-50 flex items-center justify-between">
+            <div className="mt-8 sm:mt-12 pt-6 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
               <button
+                type="button"
                 onClick={toggleReview}
-                className={`flex items-center gap-3 px-6 py-3 rounded-xl text-sm font-bold transition-all ${reviewedQuestions.has(currentQuestionIndex)
-                    ? 'text-purple-600 bg-purple-50'
-                    : 'text-slate-400 hover:text-slate-600'
+                className={`flex items-center gap-2 sm:gap-3 px-4 sm:px-6 py-3 rounded-xl text-xs sm:text-sm font-bold transition-all min-h-[44px] ${reviewedQuestions.has(currentQuestionIndex)
+                    ? 'text-purple-600 bg-purple-50 border border-purple-200'
+                    : 'text-slate-500 hover:text-slate-700 bg-slate-50'
                   }`}
               >
-                <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" /></svg>
+                <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" /></svg>
                 {reviewedQuestions.has(currentQuestionIndex) ? 'REVIEWED' : 'REVIEW'}
               </button>
 
-              <div className="flex gap-4">
+              <div className="flex gap-2.5 sm:gap-4 ml-auto">
                 {currentQuestionIndex > 0 && (
                   <button
+                    type="button"
                     onClick={handlePrev}
-                    className="px-8 py-3 rounded-xl bg-slate-100 text-slate-600 font-bold hover:bg-slate-200 transition-all text-sm uppercase tracking-widest"
+                    className="px-5 sm:px-8 py-3 rounded-xl bg-slate-100 text-slate-700 font-bold hover:bg-slate-200 transition-all text-xs sm:text-sm uppercase tracking-widest min-h-[44px]"
                   >
                     PREV
                   </button>
                 )}
                 {currentQuestionIndex === questions.length - 1 ? (
                   <button
+                    type="button"
                     onClick={handleSubmit}
-                    className="px-8 py-3 rounded-xl bg-[#22c55e] text-white font-bold hover:bg-[#1db954] transition-all text-sm uppercase tracking-widest shadow-lg shadow-green-500/20"
+                    className="px-6 sm:px-8 py-3 rounded-xl bg-[#22c55e] text-white font-bold hover:bg-[#1db954] transition-all text-xs sm:text-sm uppercase tracking-widest shadow-lg shadow-green-500/20 min-h-[44px]"
                   >
                     FINISH
                   </button>
                 ) : (
                   <button
+                    type="button"
                     onClick={handleNext}
-                    className="px-8 py-3 rounded-xl bg-[#1e293b] text-white font-bold hover:bg-black transition-all text-sm uppercase tracking-widest flex items-center gap-2"
+                    className="px-6 sm:px-8 py-3 rounded-xl bg-[#1e293b] text-white font-bold hover:bg-black transition-all text-xs sm:text-sm uppercase tracking-widest flex items-center gap-2 min-h-[44px]"
                   >
                     NEXT
-                    <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg>
+                    <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg>
                   </button>
                 )}
               </div>
@@ -843,8 +938,8 @@ Website: https://www.harvardlearning.in`;
             onClick={() => setIsSidebarOpen(false)}
           ></div>
 
-          <aside className={`fixed top-0 right-0 h-screen w-80 bg-white z-[101] p-8 shadow-2xl transition-transform duration-500 lg:static lg:h-auto lg:rounded-[2.5rem] lg:shadow-xl lg:border lg:border-slate-100 lg:translate-x-0 ${isSidebarOpen ? 'translate-x-0' : 'translate-x-full'}`}>
-            <div className="flex items-center justify-between mb-8 pb-6 border-b border-slate-50">
+          <aside className={`fixed top-0 right-0 h-[100dvh] w-80 max-w-[85vw] bg-white z-[101] p-6 sm:p-8 shadow-2xl transition-transform duration-500 overflow-y-auto pb-[max(2rem,env(safe-area-inset-bottom))] lg:static lg:h-auto lg:w-80 lg:rounded-[2.5rem] lg:shadow-xl lg:border lg:border-slate-100 lg:translate-x-0 ${isSidebarOpen ? 'translate-x-0' : 'translate-x-full'}`}>
+            <div className="flex items-center justify-between mb-6 pb-5 border-b border-slate-100">
               <div className="flex items-center gap-3">
                 <div className="w-8 h-8 rounded-lg bg-slate-50 flex items-center justify-center text-slate-400">
                   <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h7" /></svg>
@@ -852,11 +947,21 @@ Website: https://www.harvardlearning.in`;
                 <h4 className="text-sm font-black uppercase tracking-widest text-slate-900">MAP</h4>
               </div>
 
-              <div className="flex flex-col items-end">
-                <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-0.5">TIME LEFT</span>
-                <div className={`text-xl font-black font-mono ${timeLeft < 300 ? 'text-red-500 animate-pulse' : 'text-slate-900'}`}>
-                  {formatTime(timeLeft)}
+              <div className="flex items-center gap-3">
+                <div className="flex flex-col items-end">
+                  <span className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-0.5">TIME LEFT</span>
+                  <div className={`text-xl font-black font-mono ${timeLeft < 300 ? 'text-red-500 animate-pulse' : 'text-slate-900'}`}>
+                    {formatTime(timeLeft)}
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setIsSidebarOpen(false)}
+                  aria-label="Close question map"
+                  className="lg:hidden w-9 h-9 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center font-bold"
+                >
+                  ✕
+                </button>
               </div>
             </div>
 
@@ -902,7 +1007,10 @@ Website: https://www.harvardlearning.in`;
                     key={idx}
                     onClick={() => {
                       setCurrentQuestionIndex(idx);
-                      setVisitedQuestions(prev => new Set(prev).add(idx));
+                      const nextVisited = new Set(visitedQuestionsRef.current);
+                      nextVisited.add(idx);
+                      visitedQuestionsRef.current = nextVisited;
+                      setVisitedQuestions(nextVisited);
                       setIsSidebarOpen(false);
                     }}
                     className={`aspect-square w-full flex items-center justify-center text-xs transition-all duration-300 border-2 ${shapeClass}`}
