@@ -21,6 +21,7 @@ const AdminDashboard = ({ user, profile, exams, addExam, deleteExam, defaultTab 
   const [newTitle, setNewTitle] = useState('');
   const [newDuration, setNewDuration] = useState('');
   const [examSearchQuery, setExamSearchQuery] = useState('');
+  const [isInitializing, setIsInitializing] = useState(false);
 
   const activeTab = React.useMemo(() => {
     if (location.pathname === '/admin/exams') return 'exams';
@@ -64,26 +65,32 @@ const AdminDashboard = ({ user, profile, exams, addExam, deleteExam, defaultTab 
 
   const handleSubmitExam = async (e) => {
     e.preventDefault();
+    if (isInitializing) return;
     const trimmedTitle = newTitle.trim();
     const parsedDuration = parseInt(newDuration, 10);
 
     if (!trimmedTitle) {
-      toast('Please enter an exam title.', 'warning');
+      toast('Please enter an exam title.', 'error');
       return;
     }
     if (!parsedDuration || parsedDuration < 1) {
-      toast('Please enter a valid exam duration in minutes.', 'warning');
+      toast('Please enter a valid exam duration in minutes.', 'error');
       return;
     }
     if (isDuplicateTitle) {
-      toast(`An exam named "${trimmedTitle}" already exists. Please use a different title.`, 'warning');
+      toast(`Duplicate exam title: "${trimmedTitle}" already exists. Please use a different title.`, 'error');
       return;
     }
 
-    const created = await addExam({ title: trimmedTitle, duration: parsedDuration });
-    if (created) {
-      setNewTitle('');
-      setNewDuration('');
+    setIsInitializing(true);
+    try {
+      const created = await addExam({ title: trimmedTitle, duration: parsedDuration });
+      if (created) {
+        setNewTitle('');
+        setNewDuration('');
+      }
+    } finally {
+      setIsInitializing(false);
     }
   };
 
@@ -203,8 +210,8 @@ const AdminDashboard = ({ user, profile, exams, addExam, deleteExam, defaultTab 
                     />
                   </div>
                   <div className="md:col-span-3">
-                    <button type="submit" className="w-full btn-premium">
-                      Initialize
+                    <button type="submit" disabled={isInitializing} className="w-full btn-premium disabled:opacity-60 disabled:cursor-not-allowed">
+                      {isInitializing ? 'Initializing...' : 'Initialize'}
                       <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path d="M12 4.5v15m7.5-7.5h-15" /></svg>
                     </button>
                   </div>

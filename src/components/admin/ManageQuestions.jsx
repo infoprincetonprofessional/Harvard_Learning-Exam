@@ -5,13 +5,74 @@ import { useToast, useConfirm } from '../common/AlertProvider';
 import { normalizeOptionIndex } from '../../utils/examScoring';
 import { useUrlParam } from '../../utils/useUrlParam';
 
+const REQUIRED_QUESTION_COUNT = 40;
+
+const BASE_SAMPLE_QUESTIONS = [
+  {
+    question: 'Which governance process ensures that program benefits are sustained after transition to operations?',
+    options: [
+      'Program Initiation',
+      'Benefits Sustainment',
+      'Risk Identification',
+      'Vendor Solicitation',
+    ],
+    correctOption: 1,
+    explanation: 'Benefits Sustainment transfers ongoing realization accountability to operational owners after program closure.',
+  },
+  {
+    question: 'In Quality Management, which tool plots causes sorted from most frequent to least frequent alongside a cumulative percentage line?',
+    options: [
+      'Control Chart',
+      'Scatter Diagram',
+      'Pareto Chart',
+      'Affinity Diagram',
+    ],
+    correctOption: 2,
+    explanation: 'A Pareto Chart combines bars in descending frequency with a cumulative percentage curve based on the 80/20 principle.',
+  },
+  {
+    question: 'What is the primary purpose of an information security risk assessment?',
+    options: [
+      'Identify threats, vulnerabilities, and business impact to prioritize controls',
+      'Eliminate all organizational budgets for IT',
+      'Replace Disaster Recovery Testing',
+      'Publish confidential incident logs publicly',
+    ],
+    correctOption: 0,
+    explanation: 'Risk assessments quantify likelihood and business impact so security investments focus on the highest-priority risks.',
+  },
+];
+
+function buildSampleQuestionSet(count = REQUIRED_QUESTION_COUNT) {
+  return Array.from({ length: count }, (_, idx) => {
+    if (idx < BASE_SAMPLE_QUESTIONS.length) {
+      return BASE_SAMPLE_QUESTIONS[idx];
+    }
+    const qNum = idx + 1;
+    return {
+      question: `Sample Question ${qNum}: Replace with your actual assessment question text?`,
+      options: [
+        `Option A for Question ${qNum}`,
+        `Option B for Question ${qNum}`,
+        `Option C for Question ${qNum}`,
+        `Option D for Question ${qNum}`,
+      ],
+      correctOption: idx % 4,
+      explanation: `Brief explanation for the correct answer to Question ${qNum}.`,
+    };
+  });
+}
+
 const DEMO_QUESTION_TXT = `======================================================================
 HARVARD LEARNING EXAM PORTAL - CHATGPT / AI QUESTION FORMAT DEMO
 ======================================================================
 HOW TO USE WITH CHATGPT OR ANY AI AGENT:
 1. Copy this entire file or upload it to ChatGPT / Claude / Gemini.
-2. Ask: "Generate [NUMBER] multiple-choice questions on [YOUR TOPIC] using the EXACT same JSON array format shown below."
+2. Ask: "Generate EXACTLY 40 multiple-choice questions on [YOUR TOPIC] using the EXACT same JSON array format shown below."
 3. Copy ONLY the JSON array output and paste it into Direct Code Injection.
+
+STRICT PORTAL RULE:
+- Every upload MUST contain EXACTLY 40 valid questions (not fewer and not more than 40).
 
 FIELD RULES:
 - "question"      : Question text (string, required)
@@ -21,42 +82,99 @@ FIELD RULES:
 - "explanation"   : Brief explanation of why the answer is correct (optional string)
 ======================================================================
 
-[
-  {
-    "question": "Which governance process ensures that program benefits are sustained after transition to operations?",
-    "options": [
-      "Program Initiation",
-      "Benefits Sustainment",
-      "Risk Identification",
-      "Vendor Solicitation"
-    ],
-    "correctOption": 1,
-    "explanation": "Benefits Sustainment transfers ongoing realization accountability to operational owners after program closure."
-  },
-  {
-    "question": "In Quality Management, which tool plots causes sorted from most frequent to least frequent alongside a cumulative percentage line?",
-    "options": [
-      "Control Chart",
-      "Scatter Diagram",
-      "Pareto Chart",
-      "Affinity Diagram"
-    ],
-    "correctOption": 2,
-    "explanation": "A Pareto Chart combines bars in descending frequency with a cumulative percentage curve based on the 80/20 principle."
-  },
-  {
-    "question": "What is the primary purpose of an information security risk assessment?",
-    "options": [
-      "Identify threats, vulnerabilities, and business impact to prioritize controls",
-      "Eliminate all organizational budgets for IT",
-      "Replace Disaster Recovery Testing",
-      "Publish confidential incident logs publicly"
-    ],
-    "correctOption": 0,
-    "explanation": "Risk assessments quantify likelihood and business impact so security investments focus on the highest-priority risks."
-  }
-]
+${JSON.stringify(BASE_SAMPLE_QUESTIONS, null, 2)}
 `;
+
+function resolveBatchCorrectIndex(rawAns, options, batchUsesZeroIndex) {
+  if (rawAns === undefined || rawAns === null || rawAns === '') return 0;
+  const cleanAns = String(rawAns).trim();
+  const upperAns = cleanAns.toUpperCase();
+
+  if (/^\d+$/.test(cleanAns)) {
+    const num = parseInt(cleanAns, 10);
+    if (batchUsesZeroIndex) {
+      return Math.min(Math.max(num, 0), 3);
+    }
+    if (num >= 1 && num <= 4) {
+      return num - 1;
+    }
+    return Math.min(Math.max(num, 0), 3);
+  }
+
+  if (['A', 'B', 'C', 'D'].includes(upperAns)) {
+    return ['A', 'B', 'C', 'D'].indexOf(upperAns);
+  }
+
+  const normalized = normalizeOptionIndex(cleanAns, options);
+  if (normalized !== null && normalized >= 0 && normalized < options.length) {
+    return normalized;
+  }
+
+  const softMatchIdx = options.findIndex(
+    (opt) => opt && (opt.toLowerCase().includes(cleanAns.toLowerCase()) || cleanAns.toLowerCase().includes(opt.toLowerCase()))
+  );
+  return softMatchIdx !== -1 ? softMatchIdx : 0;
+}
+
+function normalizeQuestionKey(text) {
+  return String(text || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function findDuplicateOptionText(options) {
+  const seen = new Set();
+  for (const rawOpt of options) {
+    const clean = String(rawOpt || '').trim();
+    if (!clean) continue;
+    const key = clean.replace(/\s+/g, ' ').toLowerCase();
+    if (seen.has(key)) return clean;
+    seen.add(key);
+  }
+  return null;
+}
+
+function validateExactBatchUpload(questionsToInsert, existingQuestions, invalidCount = 0) {
+  if (invalidCount > 0) {
+    return `Found ${invalidCount} incomplete or invalid question${invalidCount === 1 ? '' : 's'} (missing question text or options). Fix all rows so there are strictly ${REQUIRED_QUESTION_COUNT} complete questions.`;
+  }
+  if (!Array.isArray(questionsToInsert) || questionsToInsert.length === 0) {
+    return 'No valid questions found. Please check your file format and columns.';
+  }
+  if (questionsToInsert.length !== REQUIRED_QUESTION_COUNT) {
+    return questionsToInsert.length < REQUIRED_QUESTION_COUNT
+      ? `Only ${questionsToInsert.length} valid question${questionsToInsert.length === 1 ? '' : 's'} found. Strictly ${REQUIRED_QUESTION_COUNT} questions are required (cannot upload below ${REQUIRED_QUESTION_COUNT}).`
+      : `Found ${questionsToInsert.length} questions. Strictly ${REQUIRED_QUESTION_COUNT} questions are required (cannot upload above ${REQUIRED_QUESTION_COUNT}).`;
+  }
+
+  const existingList = Array.isArray(existingQuestions) ? existingQuestions : [];
+  if (existingList.length + questionsToInsert.length > REQUIRED_QUESTION_COUNT) {
+    return `This exam already has ${existingList.length} question${existingList.length === 1 ? '' : 's'}. Delete existing questions first so the exam contains strictly ${REQUIRED_QUESTION_COUNT} questions.`;
+  }
+
+  const seenBatch = new Map();
+  const existingKeys = new Set(existingList.map((q) => normalizeQuestionKey(q.question_text)));
+
+  for (let i = 0; i < questionsToInsert.length; i++) {
+    const q = questionsToInsert[i];
+    const key = normalizeQuestionKey(q.question_text);
+    const preview = q.question_text.length > 55 ? `${q.question_text.slice(0, 55)}...` : q.question_text;
+
+    if (seenBatch.has(key)) {
+      return `Duplicate question found inside upload: Question #${i + 1} duplicates Question #${seenBatch.get(key)} ("${preview}"). Please remove duplicates so all ${REQUIRED_QUESTION_COUNT} questions are unique.`;
+    }
+    if (existingKeys.has(key)) {
+      return `Duplicate question detected: Question #${i + 1} ("${preview}") already exists in this exam.`;
+    }
+
+    const dupOption = findDuplicateOptionText(q.options);
+    if (dupOption) {
+      return `Duplicate option found in Question #${i + 1} ("${dupOption}"). All options within a question must be unique.`;
+    }
+
+    seenBatch.set(key, i + 1);
+  }
+
+  return null;
+}
 
 function parseJsonQuestionItems(rawInput) {
   let rawText = String(rawInput || '').trim();
@@ -122,9 +240,16 @@ const ManageQuestions = ({ exam, onBack }) => {
     explanation: ''
   });
   const [isUploading, setIsUploading] = useState(false);
+  const [isInjectingJson, setIsInjectingJson] = useState(false);
+  const [isAddingSingle, setIsAddingSingle] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const [jsonError, setJsonError] = useState('');
   const [jsonModalParam, setJsonModalParam] = useUrlParam('json');
   const showJsonModal = jsonModalParam === '1';
-  const setShowJsonModal = (open) => setJsonModalParam(open ? '1' : '');
+  const setShowJsonModal = (open) => {
+    setJsonError('');
+    setJsonModalParam(open ? '1' : '');
+  };
   const [jsonInput, setJsonInput] = useState('');
   const [isDeletingAll, setIsDeletingAll] = useState(false);
 
@@ -148,31 +273,68 @@ const ManageQuestions = ({ exam, onBack }) => {
 
   const handleAddQuestion = async (e) => {
     e.preventDefault();
-    if (!newQuestion.question_text || newQuestion.options.some(opt => !opt)) {
-      toast('Please fill all fields', 'warning');
+    if (isAddingSingle) return;
+    setUploadError('');
+
+    if (questions.length >= REQUIRED_QUESTION_COUNT) {
+      const msg = `Maximum limit reached: Each exam can contain strictly ${REQUIRED_QUESTION_COUNT} questions.`;
+      setUploadError(msg);
+      toast(msg, 'error');
       return;
     }
 
-    const { error } = await supabase
-      .from('questions')
-      .insert([{
-        exam_id: exam.id,
-        question_text: newQuestion.question_text,
-        options: newQuestion.options,
-        correct_option: parseInt(newQuestion.correct_option),
-        explanation: newQuestion.explanation
-      }]);
+    const trimmedQuestion = newQuestion.question_text.trim();
+    const trimmedOptions = newQuestion.options.map((opt) => opt.trim());
+    if (!trimmedQuestion || trimmedOptions.some((opt) => !opt)) {
+      const msg = 'Please enter the question text and all 4 options.';
+      setUploadError(msg);
+      toast(msg, 'error');
+      return;
+    }
 
-    if (!error) {
-      setNewQuestion({
-        question_text: '',
-        options: ['', '', '', ''],
-        correct_option: 0,
-        explanation: ''
-      });
-      fetchQuestions();
-    } else {
-      toast('Error adding question: ' + error.message, 'error');
+    const newKey = normalizeQuestionKey(trimmedQuestion);
+    if (questions.some((q) => normalizeQuestionKey(q.question_text) === newKey)) {
+      const msg = 'Duplicate question detected: This question already exists in this exam.';
+      setUploadError(msg);
+      toast(msg, 'error');
+      return;
+    }
+
+    const dupOpt = findDuplicateOptionText(trimmedOptions);
+    if (dupOpt) {
+      const msg = `Duplicate option detected ("${dupOpt}"). All 4 options must be unique.`;
+      setUploadError(msg);
+      toast(msg, 'error');
+      return;
+    }
+
+    setIsAddingSingle(true);
+    try {
+      const { error } = await supabase
+        .from('questions')
+        .insert([{
+          exam_id: exam.id,
+          question_text: trimmedQuestion,
+          options: trimmedOptions,
+          correct_option: parseInt(newQuestion.correct_option, 10),
+          explanation: newQuestion.explanation.trim()
+        }]);
+
+      if (!error) {
+        setNewQuestion({
+          question_text: '',
+          options: ['', '', '', ''],
+          correct_option: 0,
+          explanation: ''
+        });
+        toast('Question added successfully!', 'success');
+        fetchQuestions();
+      } else {
+        setUploadError('Error adding question: ' + error.message);
+        toast('Error adding question: ' + error.message, 'error');
+      }
+    } finally {
+      setIsAddingSingle(false);
     }
   };
 
@@ -267,17 +429,55 @@ const ManageQuestions = ({ exam, onBack }) => {
     }
   }, [jsonInput]);
 
-  const handleDownloadDemoTxt = () => {
-    const blob = new Blob([DEMO_QUESTION_TXT], { type: 'text/plain;charset=utf-8' });
+  const triggerTextDownload = (content, filename, mimeType) => {
+    const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'harvard_questions_demo.txt';
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    toast('Demo format file (harvard_questions_demo.txt) downloaded!', 'success');
+  };
+
+  const handleDownloadDemoTxt = () => {
+    triggerTextDownload(DEMO_QUESTION_TXT, 'harvard_questions_demo.txt', 'text/plain;charset=utf-8');
+    toast('Demo prompt file (harvard_questions_demo.txt) downloaded!', 'success');
+  };
+
+  const handleDownloadDemoJson = () => {
+    const sampleJson = JSON.stringify(buildSampleQuestionSet(REQUIRED_QUESTION_COUNT), null, 2);
+    triggerTextDownload(sampleJson, 'harvard_questions_example_40.json', 'application/json;charset=utf-8');
+    toast('40-question JSON example (harvard_questions_example_40.json) downloaded!', 'success');
+  };
+
+  const handleDownloadDemoExcel = () => {
+    const letters = ['A', 'B', 'C', 'D'];
+    const sampleRows = buildSampleQuestionSet(REQUIRED_QUESTION_COUNT).map((q) => ({
+      Question: q.question,
+      'Option A': q.options[0],
+      'Option B': q.options[1],
+      'Option C': q.options[2],
+      'Option D': q.options[3],
+      'Correct Answer': letters[q.correctOption] || 'A',
+      Explanation: q.explanation,
+    }));
+
+    const worksheet = XLSX.utils.json_to_sheet(sampleRows);
+    worksheet['!cols'] = [
+      { wch: 62 },
+      { wch: 28 },
+      { wch: 28 },
+      { wch: 28 },
+      { wch: 28 },
+      { wch: 16 },
+      { wch: 48 },
+    ];
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, 'Questions_40');
+    XLSX.writeFile(workbook, 'harvard_questions_example_40.xlsx');
+    toast('40-question Excel example (harvard_questions_example_40.xlsx) downloaded!', 'success');
   };
 
   const handleExcelUpload = async (e) => {
@@ -288,6 +488,7 @@ const ManageQuestions = ({ exam, onBack }) => {
     const reader = new FileReader();
     reader.onload = async (event) => {
       try {
+        setUploadError('');
         const data = new Uint8Array(event.target.result);
         const workbook = XLSX.read(data, { type: 'array' });
         const firstSheetName = workbook.SheetNames[0];
@@ -296,8 +497,10 @@ const ManageQuestions = ({ exam, onBack }) => {
         const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
         if (jsonData.length < 2) throw new Error('Excel file is empty or missing data rows');
 
-        const headers = jsonData[0].map(h => String(h).trim().toLowerCase());
-        const rows = jsonData.slice(1);
+        const headers = jsonData[0].map(h => String(h || '').trim().toLowerCase());
+        const rows = jsonData
+          .slice(1)
+          .filter((row) => Array.isArray(row) && row.some((cell) => cell !== undefined && cell !== null && String(cell).trim() !== ''));
 
         // 1. Intelligent Column Mapping
         const findColumn = (keywords) => {
@@ -326,13 +529,18 @@ const ManageQuestions = ({ exam, onBack }) => {
           ];
         }
 
+        const batchUsesZeroIndex = rows.some((row) => {
+          const raw = colIdx.answer !== -1 ? row[colIdx.answer] : undefined;
+          return raw === 0 || String(raw).trim() === '0';
+        });
+
         let successCount = 0;
         let skipCount = 0;
 
-        const questionsToInsert = rows.map((row, rIdx) => {
+        const questionsToInsert = rows.map((row) => {
           const rawQuestion = row[colIdx.question];
           const rawOptions = colIdx.options.map(idx => row[idx]);
-          const rawAnswer = row[colIdx.answer];
+          const rawAnswer = colIdx.answer !== -1 ? row[colIdx.answer] : undefined;
           const rawExp = colIdx.explanation !== -1 ? row[colIdx.explanation] : '';
 
           // Data Cleaning & Validation
@@ -345,42 +553,7 @@ const ManageQuestions = ({ exam, onBack }) => {
             return null;
           }
 
-          // 2. Multi-Case Correct Answer Detection
-          let correctIdx = 0;
-          if (rawAnswer !== undefined && rawAnswer !== null) {
-            const cleanAns = String(rawAnswer).trim();
-            const upperAns = cleanAns.toUpperCase();
-
-            // Case A & E: Letters (A/B/C/D) or Numeric (1/2/3/4)
-            if (upperAns === 'A' || upperAns === '1') correctIdx = 0;
-            else if (upperAns === 'B' || upperAns === '2') correctIdx = 1;
-            else if (upperAns === 'C' || upperAns === '3') correctIdx = 2;
-            else if (upperAns === 'D' || upperAns === '4') correctIdx = 3;
-            else {
-              // Case C: Prefixed Format ("A. Answer")
-              const prefixMatch = cleanAns.match(/^([A-D])[.\)]/i);
-              if (prefixMatch) {
-                const letter = prefixMatch[1].toUpperCase();
-                correctIdx = ['A', 'B', 'C', 'D'].indexOf(letter);
-              } else {
-                // Case B: Full Text Match (Case-Insensitive)
-                const matchIdx = options.findIndex(opt => 
-                  opt.toLowerCase() === cleanAns.toLowerCase()
-                );
-                
-                if (matchIdx !== -1) {
-                  correctIdx = matchIdx;
-                } else {
-                  // Fallback: Check if Answer string is contained within an option or vice versa
-                  const softMatchIdx = options.findIndex(opt => 
-                    opt.toLowerCase().includes(cleanAns.toLowerCase()) || 
-                    cleanAns.toLowerCase().includes(opt.toLowerCase())
-                  );
-                  correctIdx = softMatchIdx !== -1 ? softMatchIdx : 0;
-                }
-              }
-            }
-          }
+          const correctIdx = resolveBatchCorrectIndex(rawAnswer, options, batchUsesZeroIndex);
 
           successCount++;
           return {
@@ -392,17 +565,23 @@ const ManageQuestions = ({ exam, onBack }) => {
           };
         }).filter(q => q !== null);
 
-        if (questionsToInsert.length > 0) {
-          const { error } = await supabase.from('questions').insert(questionsToInsert);
-          if (error) throw error;
-          toast(`Uploaded ${successCount} questions.${skipCount > 0 ? ` Skipped ${skipCount} invalid rows.` : ''}`, 'success');
-          fetchQuestions();
-        } else {
-          toast('No valid questions found. Check column headers.', 'warning');
+        const validationError = validateExactBatchUpload(questionsToInsert, questions, skipCount);
+        if (validationError) {
+          setUploadError(validationError);
+          toast(validationError, 'error');
+          return;
         }
+
+        const { error } = await supabase.from('questions').insert(questionsToInsert);
+        if (error) throw error;
+        setUploadError('');
+        toast(`Uploaded all ${successCount} unique questions successfully!`, 'success');
+        fetchQuestions();
       } catch (err) {
         console.error('Excel parse error:', err);
-        toast('Error: ' + err.message, 'error');
+        const errMsg = 'Excel Upload Error: ' + err.message;
+        setUploadError(errMsg);
+        toast(errMsg, 'error');
       } finally {
         setIsUploading(false);
         e.target.value = ''; 
@@ -412,9 +591,14 @@ const ManageQuestions = ({ exam, onBack }) => {
   };
 
   const handleJsonInject = async () => {
+    if (isInjectingJson) return;
+    setJsonError('');
+
     try {
       if (!jsonInput.trim()) {
-        toast('Please paste some JSON', 'warning');
+        const msg = 'Please paste JSON containing strictly 40 questions.';
+        setJsonError(msg);
+        toast(msg, 'error');
         return;
       }
 
@@ -468,37 +652,8 @@ const ManageQuestions = ({ exam, onBack }) => {
           return null;
         }
 
-        // Correct option detection
-        let correctIdx = 0;
         const rawAns = extractRawAnswer(item);
-
-        if (rawAns !== undefined && rawAns !== null && rawAns !== '') {
-          const cleanAns = String(rawAns).trim();
-          const upperAns = cleanAns.toUpperCase();
-
-          if (/^\d+$/.test(cleanAns)) {
-            const num = parseInt(cleanAns, 10);
-            if (batchUsesZeroIndex) {
-              correctIdx = Math.min(Math.max(num, 0), 3);
-            } else if (num >= 1 && num <= 4) {
-              correctIdx = num - 1;
-            } else {
-              correctIdx = Math.min(Math.max(num, 0), 3);
-            }
-          } else if (['A', 'B', 'C', 'D'].includes(upperAns)) {
-            correctIdx = ['A', 'B', 'C', 'D'].indexOf(upperAns);
-          } else {
-            const normalized = normalizeOptionIndex(cleanAns, options);
-            if (normalized !== null && normalized >= 0 && normalized < options.length) {
-              correctIdx = normalized;
-            } else {
-              const softMatchIdx = options.findIndex(
-                (opt) => opt && (opt.toLowerCase().includes(cleanAns.toLowerCase()) || cleanAns.toLowerCase().includes(opt.toLowerCase()))
-              );
-              correctIdx = softMatchIdx !== -1 ? softMatchIdx : 0;
-            }
-          }
-        }
+        const correctIdx = resolveBatchCorrectIndex(rawAns, options, batchUsesZeroIndex);
 
         successCount++;
         return {
@@ -510,18 +665,27 @@ const ManageQuestions = ({ exam, onBack }) => {
         };
       }).filter(q => q !== null);
 
-      if (questionsToInsert.length > 0) {
-        const { error } = await supabase.from('questions').insert(questionsToInsert);
-        if (error) throw error;
-        toast(`Injected ${successCount} questions.${skipCount > 0 ? ` Skipped ${skipCount} invalid objects.` : ''}`, 'success');
-        setJsonInput('');
-        setShowJsonModal(false);
-        fetchQuestions();
-      } else {
-        toast('No valid questions found in JSON', 'warning');
+      const validationError = validateExactBatchUpload(questionsToInsert, questions, skipCount);
+      if (validationError) {
+        setJsonError(validationError);
+        toast(validationError, 'error');
+        return;
       }
+
+      setIsInjectingJson(true);
+      const { error } = await supabase.from('questions').insert(questionsToInsert);
+      if (error) throw error;
+      toast(`Injected all ${successCount} unique questions successfully!`, 'success');
+      setJsonInput('');
+      setJsonError('');
+      setUploadError('');
+      setShowJsonModal(false);
+      fetchQuestions();
     } catch (err) {
+      setJsonError(err.message);
       toast(err.message, 'error');
+    } finally {
+      setIsInjectingJson(false);
     }
   };
 
@@ -543,22 +707,56 @@ const ManageQuestions = ({ exam, onBack }) => {
           </h2>
         </div>
         
-        <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
-          <label className="btn-premium flex items-center justify-center gap-2 cursor-pointer !px-8 !py-4 h-14 flex-1 sm:flex-none">
+        <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+          <label className="btn-premium flex items-center justify-center gap-2 cursor-pointer !px-6 !py-3.5 h-13 flex-1 sm:flex-none">
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" /></svg>
-            {isUploading ? 'Uploading...' : 'Upload Excel'}
+            {isUploading ? 'Uploading...' : 'Upload Excel (40)'}
             <input type="file" accept=".xlsx, .xls" onChange={handleExcelUpload} style={{ display: 'none' }} disabled={isUploading} />
           </label>
 
+          <button
+            type="button"
+            onClick={handleDownloadDemoExcel}
+            className="flex items-center justify-center gap-2 !px-4 !py-3.5 h-13 rounded-2xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 border border-emerald-500/25 transition-all font-bold text-xs uppercase tracking-wider active:scale-95 flex-1 sm:flex-none"
+            title="Download 40-question Example Excel (.xlsx) file"
+          >
+            <svg width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+            Sample Excel
+          </button>
+
           <button 
+            type="button"
             onClick={() => setShowJsonModal(true)}
-            className="flex items-center justify-center gap-2 !px-8 !py-4 h-14 rounded-2xl bg-[#0F172A] text-white hover:bg-[#1E293B] transition-all font-bold shadow-xl border border-white/10"
+            className="flex items-center justify-center gap-2 !px-6 !py-3.5 h-13 rounded-2xl bg-[#0F172A] text-white hover:bg-[#1E293B] transition-all font-bold shadow-xl border border-white/10 flex-1 sm:flex-none"
           >
             <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M17.25 6.75L22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3l-4.5 16.5" /></svg>
-            Paste JSON
+            Paste JSON (40)
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadDemoJson}
+            className="flex items-center justify-center gap-2 !px-4 !py-3.5 h-13 rounded-2xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 border border-indigo-500/25 transition-all font-bold text-xs uppercase tracking-wider active:scale-95 flex-1 sm:flex-none"
+            title="Download 40-question Example JSON (.json) file"
+          >
+            <svg width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+            Sample JSON
           </button>
         </div>
       </div>
+
+      {uploadError && (
+        <div className="mb-8 p-4 sm:p-5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 flex items-start justify-between gap-4 shadow-sm animate-fade-in">
+          <div className="flex items-start gap-3">
+            <svg className="w-5 h-5 shrink-0 mt-0.5 text-rose-600" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" /></svg>
+            <div>
+              <p className="text-xs font-black uppercase tracking-widest text-rose-800 mb-0.5">Upload Rejected</p>
+              <p className="text-sm font-semibold">{uploadError}</p>
+            </div>
+          </div>
+          <button type="button" onClick={() => setUploadError('')} className="p-1 hover:bg-rose-100 rounded-lg text-rose-500 font-bold text-xs shrink-0">✕</button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start relative max-w-full">
         {/* Add Question Form - Sticky on Desktop */}
@@ -634,20 +832,30 @@ const ManageQuestions = ({ exam, onBack }) => {
               />
             </div>
             
-            <button type="submit" className="btn-premium w-full !py-4 font-black tracking-wide flex items-center justify-center gap-2">
-              Add Question
+            <button type="submit" disabled={isAddingSingle} className="btn-premium w-full !py-4 font-black tracking-wide flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
+              {isAddingSingle ? 'Adding...' : 'Add Question'}
               <svg width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6" /></svg>
             </button>
           </form>
           
           {/* Documentation Block */}
           <div className="mt-8 p-5 rounded-2xl border bg-primary-500/5" style={{ borderColor: 'var(--glass-border)' }}>
-            <h4 className="font-black text-primary-500 text-sm tracking-wide flex items-center gap-2 mb-3">
-              <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-              Excel Format (.xlsx)
-            </h4>
+            <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+              <h4 className="font-black text-primary-500 text-sm tracking-wide flex items-center gap-2">
+                <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                Excel & JSON Rules (Strictly {REQUIRED_QUESTION_COUNT})
+              </h4>
+              <button
+                type="button"
+                onClick={handleDownloadDemoExcel}
+                className="text-[11px] font-black uppercase tracking-wider text-emerald-700 hover:underline flex items-center gap-1"
+              >
+                Download .xlsx Example
+              </button>
+            </div>
             <div className="space-y-2 text-xs font-medium" style={{ color: 'var(--text-light)' }}>
-              <p>Supported Column Headers (Any of these sets):</p>
+              <p>Batch uploads (Excel & JSON) accept <strong>strictly {REQUIRED_QUESTION_COUNT} questions</strong> (neither below nor above {REQUIRED_QUESTION_COUNT}).</p>
+              <p>Supported Excel Column Headers:</p>
               <div className="flex flex-col gap-3 mt-2">
                 <div className="flex flex-wrap gap-2 text-[10px]">
                   {['question', 'opt1', 'opt2', 'opt3', 'opt4', 'correct_option', 'description'].map(h => (
@@ -660,7 +868,7 @@ const ManageQuestions = ({ exam, onBack }) => {
                   ))}
                 </div>
               </div>
-              <p className="mt-2 text-[11px] opacity-70">* Answer can be A/B/C/D, 0-3, or exact option text.</p>
+              <p className="mt-2 text-[11px] opacity-70">* Answer can be A/B/C/D, 0-3, 1-4, or exact option text.</p>
             </div>
           </div>
         </div>
@@ -671,7 +879,7 @@ const ManageQuestions = ({ exam, onBack }) => {
             <div className="flex items-center gap-3">
               <h3 className="text-xl font-black tracking-tight" style={{ color: 'var(--text-dark)' }}>Existing Questions</h3>
               <span className="text-sm font-black bg-primary-500/10 text-primary-500 px-3.5 py-1 rounded-full border border-primary-500/20 shadow-sm">
-                {questions.length} Added
+                {questions.length} / {REQUIRED_QUESTION_COUNT} Added
               </span>
             </div>
 
@@ -796,17 +1004,26 @@ const ManageQuestions = ({ exam, onBack }) => {
             <div className="p-5 sm:p-6 border-b border-white/10 flex flex-wrap justify-between items-center gap-3">
               <div>
                 <h3 className="text-xl sm:text-2xl font-black tracking-tight" style={{ color: 'var(--text-dark)' }}>Direct Code Injection</h3>
-                <p className="text-xs sm:text-sm font-medium opacity-60" style={{ color: 'var(--text-light)' }}>Paste your JSON question array below</p>
+                <p className="text-xs sm:text-sm font-medium opacity-60" style={{ color: 'var(--text-light)' }}>Paste strictly {REQUIRED_QUESTION_COUNT} JSON questions below</p>
               </div>
-              <div className="flex items-center gap-2 sm:gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadDemoJson}
+                  className="px-3.5 py-2 rounded-xl bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-700 border border-indigo-500/25 text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95"
+                  title="Download 40-question Example JSON (.json) file"
+                >
+                  <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                  Example (.json)
+                </button>
                 <button
                   type="button"
                   onClick={handleDownloadDemoTxt}
-                  className="px-3.5 sm:px-4 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 border border-emerald-500/25 text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all active:scale-95"
+                  className="px-3.5 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 border border-emerald-500/25 text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95"
                   title="Download sample .txt format file to share with ChatGPT or AI"
                 >
-                  <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
-                  Download Demo (.txt)
+                  <svg width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                  AI Prompt (.txt)
                 </button>
                 <button 
                   type="button"
@@ -822,22 +1039,29 @@ const ManageQuestions = ({ exam, onBack }) => {
               <div className="relative">
                 <textarea
                   value={jsonInput}
-                  onChange={(e) => setJsonInput(e.target.value)}
-                  placeholder={`[\n  {\n    "question": "Sample Question?",\n    "options": ["Opt 1", "Opt 2", "Opt 3", "Opt 4"],\n    "correctOption": 1\n  }\n]`}
+                  onChange={(e) => {
+                    setJsonInput(e.target.value);
+                    if (jsonError) setJsonError('');
+                  }}
+                  placeholder={`[\n  {\n    "question": "Sample Question?",\n    "options": ["Opt 1", "Opt 2", "Opt 3", "Opt 4"],\n    "correctOption": 0\n  }\n]`}
                   className="w-full h-80 bg-slate-50/50 border-2 border-slate-200/50 rounded-2xl p-6 font-mono text-sm focus:border-primary-500/50 outline-none transition-all resize-none shadow-inner"
                   style={{ color: '#334155' }}
                 />
 
-                {/* Real-time Question Counter at bottom-right of textarea (as requested) */}
+                {/* Real-time Question Counter at bottom-right of textarea */}
                 <div className="absolute bottom-4 right-4 z-10 pointer-events-none">
-                  {detectedQuestionCount > 0 ? (
+                  {detectedQuestionCount === REQUIRED_QUESTION_COUNT ? (
                     <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-600 text-white text-xs font-black shadow-lg animate-fade-in border border-emerald-400/30">
                       <span className="w-2 h-2 rounded-full bg-white animate-ping"></span>
-                      <span>{detectedQuestionCount} {detectedQuestionCount === 1 ? 'Question' : 'Questions'} Detected</span>
+                      <span>{detectedQuestionCount} / {REQUIRED_QUESTION_COUNT} Questions Ready</span>
+                    </div>
+                  ) : detectedQuestionCount > 0 ? (
+                    <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-600 text-white text-xs font-black shadow-lg animate-fade-in border border-amber-400/30">
+                      <span>{detectedQuestionCount} / {REQUIRED_QUESTION_COUNT} Detected (Need exactly {REQUIRED_QUESTION_COUNT})</span>
                     </div>
                   ) : jsonInput.trim() ? (
                     <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-800 text-slate-300 text-xs font-bold shadow-md">
-                      <span>0 questions detected</span>
+                      <span>0 / {REQUIRED_QUESTION_COUNT} questions detected</span>
                     </div>
                   ) : null}
                 </div>
@@ -850,18 +1074,32 @@ const ManageQuestions = ({ exam, onBack }) => {
                 <div>
                   <h4 className="font-black text-blue-600 text-[10px] uppercase tracking-[0.2em] mb-1">Smarter Mapping Engine</h4>
                   <p className="text-[11px] font-medium opacity-70" style={{ color: 'var(--text-light)' }}>
-                    Auto-detects: question/text, options/opt1, correctOption/ans. 1-indexed and 0-indexed values are handled automatically.
+                    Strictly requires {REQUIRED_QUESTION_COUNT} questions per upload. Auto-detects: question/text, options/opt1, correctOption/ans (0-3, 1-4, or A-D).
                   </p>
                 </div>
               </div>
 
+              {jsonError && (
+                <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 flex items-start justify-between gap-3 animate-fade-in">
+                  <div className="flex items-start gap-2.5">
+                    <svg className="w-5 h-5 shrink-0 mt-0.5 text-rose-600" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" /></svg>
+                    <p className="text-xs sm:text-sm font-semibold">{jsonError}</p>
+                  </div>
+                  <button type="button" onClick={() => setJsonError('')} className="text-rose-500 font-bold text-xs shrink-0">✕</button>
+                </div>
+              )}
+
               <button 
+                type="button"
+                disabled={isInjectingJson}
                 onClick={handleJsonInject}
-                className="w-full !py-4 rounded-2xl bg-[#0F172A] text-white hover:bg-[#1E293B] transition-all font-black tracking-widest flex items-center justify-center gap-3 group shadow-xl"
+                className="w-full !py-4 rounded-2xl bg-[#0F172A] text-white hover:bg-[#1E293B] transition-all font-black tracking-widest flex items-center justify-center gap-3 group shadow-xl disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                {detectedQuestionCount > 0 
-                  ? `INJECT ${detectedQuestionCount} QUESTIONS INTO DATABASE` 
-                  : 'INJECT CODE INTO DATABASE'}
+                {isInjectingJson
+                  ? 'INJECTING QUESTIONS...'
+                  : detectedQuestionCount === REQUIRED_QUESTION_COUNT 
+                    ? `INJECT ALL ${REQUIRED_QUESTION_COUNT} QUESTIONS INTO DATABASE` 
+                    : `VALIDATE & INJECT (${detectedQuestionCount} / ${REQUIRED_QUESTION_COUNT})`}
                 <svg className="group-hover:translate-x-1 transition-transform" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
               </button>
             </div>
