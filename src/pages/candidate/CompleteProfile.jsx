@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import supabase from '../../utils/supabase';
 import DisclaimerOverlay from '../../components/DisclaimerOverlay';
 import SignaturePad from '../../components/common/SignaturePad';
+import { lookupIndianPincode } from '../../utils/indiaPincodeLookup';
 
 let INDIA_STATES_CITIES = {
   "Andhra Pradesh": ["Visakhapatnam", "Vijayawada", "Guntur", "Nellore", "Kurnool", "Rajahmundry", "Tirupati", "Kakinada", "Kadapa", "Anantapur"],
@@ -180,21 +181,17 @@ const CompleteProfile = ({ profile, user, onComplete }) => {
   };
 
   const fetchLocationByPincode = async (pin) => {
-    if (pin.length !== 6) return;
+    const cleanPin = String(pin || '').replace(/\D/g, '').trim();
+    if (cleanPin.length !== 6) return;
     try {
-      const res = await fetch(`https://api.postalpincode.in/pincode/${pin}`);
-      const data = await res.json();
-      if (data[0].Status === 'Success') {
-        const postOffice = data[0].PostOffice[0];
-        const state = postOffice.State;
-        const city = postOffice.District;
-
-        setSelectedState(state);
-        // Add city to list if not present (optional, but good for UX)
-        if (INDIA_STATES_CITIES[state] && !INDIA_STATES_CITIES[state].includes(city)) {
-          INDIA_STATES_CITIES[state].push(city);
+      const result = await lookupIndianPincode(cleanPin, STATES);
+      if (result.found) {
+        const { state, district } = result;
+        if (state) setSelectedState(state);
+        if (state && district && INDIA_STATES_CITIES[state] && !INDIA_STATES_CITIES[state].includes(district)) {
+          INDIA_STATES_CITIES[state].push(district);
         }
-        setSelectedCity(city);
+        if (district) setSelectedCity(district);
       }
     } catch (err) {
       console.error('Pincode fetch error:', err);

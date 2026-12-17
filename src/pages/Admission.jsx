@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import supabase from '../utils/supabase';
+import { lookupIndianPincode } from '../utils/indiaPincodeLookup';
 
 const indianStates = [
   "Select State", "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", 
@@ -103,7 +104,7 @@ export default function Admission() {
     fetchUserIp();
   }, []);
 
-  // India Post PIN Code Lookup Handler
+  // India Post PIN Code Lookup Handler (with automatic fallback API)
   const fetchLocationByPincode = async (pin) => {
     const cleanPin = pin ? pin.toString().replace(/\D/g, '').trim() : '';
     if (cleanPin.length !== 6) return;
@@ -111,24 +112,16 @@ export default function Admission() {
     try {
       setPincodeLoading(true);
       setPincodeMsg('');
-      const res = await fetch(`https://api.postalpincode.in/pincode/${cleanPin}`);
-      const data = await res.json();
-      
-      if (Array.isArray(data) && data[0]?.Status === 'Success' && Array.isArray(data[0]?.PostOffice) && data[0].PostOffice.length > 0) {
-        const po = data[0].PostOffice[0];
-        const stateFound = po.State;
-        const districtFound = po.District || po.Block || po.Name;
+      const result = await lookupIndianPincode(cleanPin, indianStates);
 
-        if (stateFound) {
-          const matched = indianStates.find(s => s.toLowerCase() === stateFound.toLowerCase());
-          setStateName(matched || stateFound);
-        }
-        if (districtFound) {
-          setCityName(districtFound);
-        }
-        setPincodeMsg(`✓ ${districtFound ? districtFound + ', ' : ''}${stateFound || ''}`);
-      } else {
+      if (result.found) {
+        if (result.state) setStateName(result.state);
+        if (result.district) setCityName(result.district);
+        setPincodeMsg(`✓ ${result.district ? result.district + ', ' : ''}${result.state || ''}`);
+      } else if (result.notFound) {
         setPincodeMsg('PIN code not found in India Post');
+      } else {
+        setPincodeMsg('Unable to fetch India Post details');
       }
     } catch (err) {
       console.warn('India Post API error:', err);
